@@ -1,0 +1,509 @@
+use macroquad::miniquad::CullFace;
+use macroquad::prelude::*;
+
+use crate::camera3d::FirstPersonCamera;
+use crate::foliage3d::Foliage3D;
+use crate::mountains3d::Mountains3D;
+use crate::palette::Palette;
+use crate::particles3d::Particles3D;
+use crate::sky3d::Sky3D;
+use crate::trees3d::Trees3D;
+
+pub const TERRAIN_SIZE: f32 = 540.0;
+pub const WORLD_MAX_RADIUS: f32 = 195.0;
+// Keep every Mesh comfortably below macroquad's default per-drawcall cap
+// (max_vertices = 10_000, max_indices = 5_000) so nothing ever gets clamped.
+const CHUNKS_PER_SIDE: usize = 8;
+const QUADS_PER_CHUNK: usize = 20;
+
+/// Smooth deterministic rolling meadow heightfield (Y-up).
+/// Gently undulating near the center and rising softly into distant valley slopes.
+pub fn terrain_height(x: f32, z: f32) -> f32 {
+    let swell_a = (x * 0.020 + 0.4).sin() * (z * 0.017 - 0.3).cos() * 2.8;
+    let swell_b = ((x * 0.039 - z * 0.029) + 1.1).sin() * 1.25;
+    let swell_c = (x * 0.082 + 0.7).cos() * (z * 0.076 + 1.4).sin() * 0.38;
+
+    let r = (x * x + z * z).sqrt();
+    let rim_t = ((r - 125.0) / 150.0).clamp(0.0, 1.0);
+    let rim_smooth = rim_t * rim_t * (3.0 - 2.0 * rim_t);
+    let rim_ridge = 0.65 + 0.35 * ((z.atan2(x) * 3.0 + 0.8).sin() * 0.5 + 0.5);
+    let basin_lift = rim_smooth * 22.0 * rim_ridge;
+
+    // Gentle inviting meadow rise straight ahead (-Z) for pleasing initial framing.
+    let north_hill = ((-z - 22.0) * 0.016).clamp(0.0, 1.0);
+    let north_lift = north_hill * north_hill * 3.6 * (1.0 - ((x * 0.012).abs()).clamp(0.0, 1.0) * 0.45);
+
+    swell_a + swell_b + swell_c + basin_lift + north_lift
+}
+
+pub fn terrain_normal(x: f32, z: f32) -> Vec3 {
+    let e = 0.8;
+    let hl = terrain_height(x - e, z);
+    let hr = terrain_height(x + e, z);
+    let hd = terrain_height(x, z - e);
+    let hu = terrain_height(x, z + e);
+    vec3(hl - hr, 2.0 * e, hd - hu).normalize_or_zero()
+}
+
+pub struct World3D {
+    terrain_chunks: Vec<Mesh>,
+    sky_dome: Mesh,
+    terrain_mat: Option<Material>,
+    sky_mat: Option<Material>,
+    sky3d: Sky3D,
+    mountains: Mountains3D,
+    trees: Trees3D,
+    foliage: Foliage3D,
+    particles: Particles3D,
+}
+
+const SKY_VERT: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying vec3 v_dir;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    v_dir = position / 900.0;
+    gl_Position = Projection * Model * vec4(position, 1.0);
+}
+"#;
+
+const SKY_FRAG: &str = r#"#version 100
+precision mediump float;
+varying vec3 v_dir;
+uniform vec4 u_sky_top;
+uniform vec4 u_sky_mid;
+uniform vec4 u_sky_horizon;
+uniform vec4 u_sun_core;
+uniform vec4 u_sun_halo;
+uniform vec3 u_sun_dir;
+uniform float u_sun_alpha;
+uniform float u_moon_alpha;
+uniform float u_warmth;
+uniform float u_time;
+
+void main() {
+    vec3 d = normalize(v_dir);
+    float t = clamp(d.y, 0.0, 1.0);
+
+    // Seamless 3-stop atmospheric sky ramp matching Open Sky's 2D palette.
+    vec3 col;
+    if (t < 0.24) {
+        col = mix(u_sky_horizon.rgb, u_sky_mid.rgb, smoothstep(0.0, 0.24, t));
+    } else {
+        col = mix(u_sky_mid.rgb, u_sky_top.rgb, smoothstep(0.24, 0.80, t));
+    }
+
+    // Soft below-horizon dip blends cleanly behind distant slopes.
+    if (d.y < 0.0) {
+        col = mix(u_sky_horizon.rgb, u_sky_mid.rgb * 0.85, clamp(-d.y * 4.0, 0.0, 1.0));
+    }
+
+    // Gentle sunlit horizon glow wash (peaks during dawn & golden hour).
+    float sun_dot = max(dot(d, normalize(u_sun_dir)), 0.0);
+    float horizon_band = exp(-abs(d.y - 0.04) * 5.2);
+    float warm_glow = pow(sun_dot, 3.0) * horizon_band * (0.14 + u_warmth * 0.34);
+    col = mix(col, u_sun_core.rgb, clamp(warm_glow, 0.0, 0.55));
+
+    // Soft refined sun bloom & crisp luminous disc (keeps the zenith airy blue).
+    if (u_sun_alpha > 0.02) {
+        float halo = pow(sun_dot, 64.0) * 0.22 + pow(sun_dot, 240.0) * 0.34;
+        float disc = smoothstep(0.9988, 0.99935, sun_dot);
+        col += u_sun_halo.rgb * halo * u_sun_alpha;
+        col = mix(col, u_sun_core.rgb, disc * u_sun_alpha);
+    }
+
+    // Calm night moonlight halo & crisp carved crescent moon.
+    if (u_moon_alpha > 0.02) {
+        vec3 sdir = normalize(u_sun_dir);
+        float m_halo = pow(sun_dot, 32.0) * 0.20 + pow(sun_dot, 160.0) * 0.30;
+        float m_disc = smoothstep(0.9986, 0.9992, sun_dot);
+        vec3 carve_dir = normalize(sdir + vec3(0.022, 0.016, 0.0));
+        float carve = smoothstep(0.9987, 0.99925, max(dot(d, carve_dir), 0.0));
+        float crescent = clamp(m_disc - carve, 0.0, 1.0);
+        col += vec3(0.70, 0.84, 1.0) * m_halo * u_moon_alpha;
+        col = mix(col, vec3(0.94, 0.97, 1.0), crescent * u_moon_alpha);
+    }
+
+    // Whisper-soft high-altitude cirrus veil so looking straight up feels alive.
+    float cloud_y = clamp(d.y, 0.0, 1.0);
+    if (cloud_y > 0.06) {
+        vec2 p = d.xz / (cloud_y + 0.16) * 0.45 + vec2(u_time * 0.004, -u_time * 0.002);
+        float w1 = sin(p.x * 3.1 + sin(p.y * 2.2)) * 0.5 + 0.5;
+        float w2 = sin(p.y * 4.3 - p.x * 1.9 + 1.2) * 0.5 + 0.5;
+        float wisp = smoothstep(0.62, 0.95, w1 * w2) * smoothstep(0.06, 0.30, cloud_y) * 0.12;
+        col = mix(col, mix(u_sky_horizon.rgb, u_sun_core.rgb, 0.35), wisp);
+    }
+
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
+const TERRAIN_VERT: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 normal;
+varying vec3 v_world_pos;
+varying vec3 v_normal;
+varying vec2 v_uv;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    v_world_pos = position;
+    v_normal = normal.xyz;
+    v_uv = texcoord;
+    gl_Position = Projection * Model * vec4(position, 1.0);
+}
+"#;
+
+const TERRAIN_FRAG: &str = r#"#version 100
+precision mediump float;
+varying vec3 v_world_pos;
+varying vec3 v_normal;
+varying vec2 v_uv;
+uniform vec4 u_plain_top;
+uniform vec4 u_plain_bottom;
+uniform vec4 u_grass_tip;
+uniform vec4 u_meadow_light;
+uniform vec4 u_shadow_tint;
+uniform vec4 u_horizon_fog;
+uniform vec3 u_sun_dir;
+uniform vec3 u_cam_pos;
+uniform float u_daylight;
+uniform float u_time;
+uniform float u_wind;
+
+void main() {
+    vec3 n = normalize(v_normal);
+    vec3 l = normalize(u_sun_dir);
+
+    // Soft wrapped half-Lambert shading preserves the painterly Ghibli tone.
+    float ndl = clamp(dot(n, l) * 0.5 + 0.5, 0.0, 1.0);
+    float light_k = smoothstep(0.18, 0.92, ndl);
+
+    // Multi-scale organic meadow color patches so terrain never looks flat.
+    vec2 wp = v_world_pos.xz;
+    float p1 = sin(wp.x * 0.032 + 0.5) * cos(wp.y * 0.028 - 0.2) * 0.5 + 0.5;
+    float p2 = sin(wp.x * 0.085 - wp.y * 0.072 + 1.8) * 0.5 + 0.5;
+    float p3 = sin(wp.x * 0.24 + wp.y * 0.19) * 0.5 + 0.5;
+    float patch_mix = clamp(p1 * 0.55 + p2 * 0.30 + p3 * 0.15, 0.0, 1.0);
+
+    vec3 base_grass = mix(u_plain_bottom.rgb, u_plain_top.rgb, clamp(patch_mix * 0.8 + v_uv.x * 0.35, 0.0, 1.0));
+    // Gentle sunlit crest tint on higher meadow swells.
+    float crest = clamp((v_world_pos.y + 1.5) / 14.0, 0.0, 1.0);
+    base_grass = mix(base_grass, u_grass_tip.rgb, crest * 0.28);
+
+    // Subtle soft traveling wind-ripple shimmer across the open hills.
+    float gust = sin(wp.x * 0.055 - wp.y * 0.038 - u_time * (0.95 + u_wind * 0.55));
+    float gust_band = smoothstep(0.35, 0.95, gust * 0.5 + 0.5);
+    base_grass = mix(base_grass, u_grass_tip.rgb, gust_band * 0.14 * (0.35 + u_daylight * 0.65));
+
+    // Gentle drifting cloud shadow pools gliding across the valley.
+    float c_x = wp.x - u_time * 3.8 * u_wind;
+    float c_z = wp.y - u_time * 1.6 * u_wind;
+    float cloud_shadow = smoothstep(0.45, 0.88, sin(c_x * 0.019) * cos(c_z * 0.022 + 0.7) * 0.5 + 0.5);
+    float shadow_amt = cloud_shadow * 0.16 * u_daylight;
+
+    // Soft painterly directional illumination (warm sunlit slopes, soft tinted shade).
+    vec3 lit = mix(mix(base_grass, u_shadow_tint.rgb, 0.22), mix(base_grass, u_meadow_light.rgb, 0.14), light_k);
+    lit = mix(lit, u_shadow_tint.rgb, shadow_amt);
+
+    // Subtle painterly meadow contour sheen so rolling hills read effortlessly at a glance.
+    float dist = length(v_world_pos - u_cam_pos);
+    float detail_fade = 1.0 - smoothstep(18.0, 95.0, dist);
+    float fine_grain = sin(wp.x * 1.35 + sin(wp.y * 0.9)) * sin(wp.y * 1.45) * 0.5 + 0.5;
+    lit = mix(lit, u_grass_tip.rgb, fine_grain * 0.045 * detail_fade);
+
+    // Soft atmospheric horizon fog melting distant terrain gently into the sky.
+    float fog = smoothstep(90.0, 275.0, dist);
+    vec3 col = mix(lit, u_horizon_fog.rgb, fog * 0.90);
+
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
+fn build_terrain_chunks() -> Vec<Mesh> {
+    let mut chunks = Vec::with_capacity(CHUNKS_PER_SIDE * CHUNKS_PER_SIDE);
+    let chunk_size = TERRAIN_SIZE / CHUNKS_PER_SIDE as f32;
+    let half = TERRAIN_SIZE * 0.5;
+    let step = chunk_size / QUADS_PER_CHUNK as f32;
+
+    for cz in 0..CHUNKS_PER_SIDE {
+        for cx in 0..CHUNKS_PER_SIDE {
+            let ox = -half + cx as f32 * chunk_size;
+            let oz = -half + cz as f32 * chunk_size;
+            let side = QUADS_PER_CHUNK + 1;
+            let mut vertices = Vec::with_capacity(side * side);
+            let mut indices = Vec::with_capacity(QUADS_PER_CHUNK * QUADS_PER_CHUNK * 6);
+
+            for iz in 0..side {
+                for ix in 0..side {
+                    let x = ox + ix as f32 * step;
+                    let z = oz + iz as f32 * step;
+                    let y = terrain_height(x, z);
+                    let n = terrain_normal(x, z);
+                    let h_norm = ((y + 3.0) / 18.0).clamp(0.0, 1.0);
+                    let mut v = Vertex::new(x, y, z, h_norm, 0.0, WHITE);
+                    v.normal = vec4(n.x, n.y, n.z, 0.0);
+                    vertices.push(v);
+                }
+            }
+
+            for iz in 0..QUADS_PER_CHUNK {
+                for ix in 0..QUADS_PER_CHUNK {
+                    let a = (iz * side + ix) as u16;
+                    let b = a + 1;
+                    let c = ((iz + 1) * side + ix) as u16;
+                    let d = c + 1;
+                    // Counter-clockwise when viewed from above (+Y).
+                    indices.push(a);
+                    indices.push(c);
+                    indices.push(b);
+                    indices.push(b);
+                    indices.push(c);
+                    indices.push(d);
+                }
+            }
+
+            chunks.push(Mesh {
+                vertices,
+                indices,
+                texture: None,
+            });
+        }
+    }
+
+    chunks
+}
+
+fn build_sky_dome(radius: f32, rings: usize, sectors: usize) -> Mesh {
+    let mut vertices = Vec::with_capacity((rings + 1) * (sectors + 1));
+    let mut indices = Vec::with_capacity(rings * sectors * 6);
+
+    for r in 0..=rings {
+        let v = r as f32 / rings as f32;
+        let phi = v * std::f32::consts::PI; // 0 = top (+Y), PI = bottom (-Y)
+        let sp = phi.sin();
+        let cp = phi.cos();
+        for s in 0..=sectors {
+            let u = s as f32 / sectors as f32;
+            let theta = u * std::f32::consts::TAU;
+            let x = sp * theta.cos() * radius;
+            let y = cp * radius;
+            let z = sp * theta.sin() * radius;
+            vertices.push(Vertex::new(x, y, z, u, v, WHITE));
+        }
+    }
+
+    let stride = (sectors + 1) as u16;
+    for r in 0..rings {
+        for s in 0..sectors {
+            let a = r as u16 * stride + s as u16;
+            let b = a + 1;
+            let c = (r + 1) as u16 * stride + s as u16;
+            let d = c + 1;
+            // Winding visible from inside the sphere.
+            indices.push(a);
+            indices.push(b);
+            indices.push(c);
+            indices.push(b);
+            indices.push(d);
+            indices.push(c);
+        }
+    }
+
+    Mesh {
+        vertices,
+        indices,
+        texture: None,
+    }
+}
+
+fn color_to_vec4(c: Color) -> Vec4 {
+    vec4(c.r, c.g, c.b, c.a)
+}
+
+impl World3D {
+    pub fn new() -> Self {
+        let sky_mat = match load_material(
+            ShaderSource::Glsl {
+                vertex: SKY_VERT,
+                fragment: SKY_FRAG,
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    depth_write: false,
+                    depth_test: Comparison::Always,
+                    cull_face: CullFace::Nothing,
+                    ..Default::default()
+                },
+                uniforms: vec![
+                    UniformDesc::new("u_sky_top", UniformType::Float4),
+                    UniformDesc::new("u_sky_mid", UniformType::Float4),
+                    UniformDesc::new("u_sky_horizon", UniformType::Float4),
+                    UniformDesc::new("u_sun_core", UniformType::Float4),
+                    UniformDesc::new("u_sun_halo", UniformType::Float4),
+                    UniformDesc::new("u_sun_dir", UniformType::Float3),
+                    UniformDesc::new("u_sun_alpha", UniformType::Float1),
+                    UniformDesc::new("u_moon_alpha", UniformType::Float1),
+                    UniformDesc::new("u_warmth", UniformType::Float1),
+                    UniformDesc::new("u_time", UniformType::Float1),
+                ],
+                ..Default::default()
+            },
+        ) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("[world3d] sky shader failed: {:?}", e);
+                None
+            }
+        };
+
+        let terrain_mat = load_material(
+            ShaderSource::Glsl {
+                vertex: TERRAIN_VERT,
+                fragment: TERRAIN_FRAG,
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    depth_write: true,
+                    depth_test: Comparison::LessOrEqual,
+                    cull_face: CullFace::Nothing,
+                    ..Default::default()
+                },
+                uniforms: vec![
+                    UniformDesc::new("u_plain_top", UniformType::Float4),
+                    UniformDesc::new("u_plain_bottom", UniformType::Float4),
+                    UniformDesc::new("u_grass_tip", UniformType::Float4),
+                    UniformDesc::new("u_meadow_light", UniformType::Float4),
+                    UniformDesc::new("u_shadow_tint", UniformType::Float4),
+                    UniformDesc::new("u_horizon_fog", UniformType::Float4),
+                    UniformDesc::new("u_sun_dir", UniformType::Float3),
+                    UniformDesc::new("u_cam_pos", UniformType::Float3),
+                    UniformDesc::new("u_daylight", UniformType::Float1),
+                    UniformDesc::new("u_time", UniformType::Float1),
+                    UniformDesc::new("u_wind", UniformType::Float1),
+                ],
+                ..Default::default()
+            },
+        )
+        .ok();
+
+        Self {
+            terrain_chunks: build_terrain_chunks(),
+            sky_dome: build_sky_dome(900.0, 18, 32),
+            terrain_mat,
+            sky_mat,
+            sky3d: Sky3D::new(),
+            mountains: Mountains3D::new(),
+            trees: Trees3D::new(),
+            foliage: Foliage3D::new(),
+            particles: Particles3D::new(),
+        }
+    }
+
+    pub fn update(&mut self, cam: &FirstPersonCamera, dt: f32, t: f32, wind_strength: f32, pal: &Palette) {
+        self.sky3d.update(dt, t, wind_strength, pal);
+        self.particles.update(cam, dt, t, wind_strength);
+    }
+
+    pub fn spawn_burst(&mut self, cam: &FirstPersonCamera, wind_strength: f32) {
+        self.particles.spawn_burst(cam, wind_strength);
+    }
+
+    /// Computes a graceful 3D sun/moon direction arc sweeping across the north horizon.
+    fn sun_direction_3d(time_of_day: f32) -> Vec3 {
+        let arc = std::f32::consts::PI * (0.08 + 0.84 * time_of_day.clamp(0.0, 1.0));
+        let x = -arc.cos() * 0.68;
+        let y = arc.sin().max(0.14) * 0.42;
+        let z = -0.82;
+        vec3(x, y, z).normalize()
+    }
+
+    pub fn draw(
+        &mut self,
+        cam: &FirstPersonCamera,
+        time_of_day: f32,
+        t: f32,
+        wind_strength: f32,
+        pal: &Palette,
+    ) {
+        let sun_dir = Self::sun_direction_3d(time_of_day);
+
+        // 1. Continuous 360° sky dome centered on camera (drawn with depth write off).
+        //    Switch to sky_cam first so matrix & depth state flush cleanly before binding material.
+        if let Some(mat) = &self.sky_mat {
+            let sky_cam = Camera3D {
+                position: Vec3::ZERO,
+                target: cam.forward(),
+                up: Vec3::Y,
+                fovy: cam.fovy_deg.to_radians(),
+                aspect: None,
+                projection: Projection::Perspective,
+                render_target: None,
+                viewport: None,
+                z_near: 0.5,
+                z_far: 1500.0,
+            };
+            set_camera(&sky_cam);
+            mat.set_uniform("u_sky_top", color_to_vec4(pal.sky_top));
+            mat.set_uniform("u_sky_mid", color_to_vec4(pal.sky_mid));
+            mat.set_uniform("u_sky_horizon", color_to_vec4(pal.sky_horizon));
+            mat.set_uniform("u_sun_core", color_to_vec4(pal.sun_core));
+            mat.set_uniform("u_sun_halo", color_to_vec4(pal.sun_halo));
+            mat.set_uniform("u_sun_dir", sun_dir);
+            mat.set_uniform("u_sun_alpha", pal.sun_alpha);
+            mat.set_uniform("u_moon_alpha", pal.moon_alpha);
+            mat.set_uniform("u_warmth", pal.warmth);
+            mat.set_uniform("u_time", t);
+            gl_use_material(mat);
+            draw_mesh(&self.sky_dome);
+            gl_use_default_material();
+
+            // Twinkling 3D stars centered on sky_cam so they sit infinitely far away.
+            self.sky3d.draw_stars(t, pal);
+        }
+
+        // 2. Main 3D world pass with real camera position and depth testing enabled.
+        set_camera(&cam.to_macroquad_camera());
+
+        // 2a. Drifting 3D cumulus clouds, night shooting stars & soaring gull-wing birds.
+        self.sky3d.draw_world_sky(cam, sun_dir, t, pal);
+
+        // 2b. 360° layered misty alpine mountain ranges framing the entire horizon.
+        self.mountains.draw(cam, sun_dir, pal);
+
+        if let Some(mat) = &self.terrain_mat {
+            mat.set_uniform("u_plain_top", color_to_vec4(pal.plain_top));
+            mat.set_uniform("u_plain_bottom", color_to_vec4(pal.plain_bottom));
+            mat.set_uniform("u_grass_tip", color_to_vec4(pal.grass_tip));
+            mat.set_uniform("u_meadow_light", color_to_vec4(pal.meadow_light));
+            mat.set_uniform("u_shadow_tint", color_to_vec4(pal.shadow_tint));
+            mat.set_uniform("u_horizon_fog", color_to_vec4(pal.sky_horizon));
+            mat.set_uniform("u_sun_dir", sun_dir);
+            mat.set_uniform("u_cam_pos", cam.position);
+            mat.set_uniform("u_daylight", pal.daylight);
+            mat.set_uniform("u_time", t);
+            mat.set_uniform("u_wind", wind_strength);
+            gl_use_material(mat);
+            for chunk in &self.terrain_chunks {
+                draw_mesh(chunk);
+            }
+            gl_use_default_material();
+        } else {
+            for chunk in &self.terrain_chunks {
+                draw_mesh(chunk);
+            }
+        }
+        // 3. Stage 3 stylized 3D hero tree, distant groves & grounded hedgerows.
+        self.trees.draw(cam, sun_dir, t, wind_strength, pal);
+
+        // 4. Stage 2 batched 3D grass blades, pastel wildflowers & soft mossy stones.
+        self.foliage.draw(cam, sun_dir, t, wind_strength, pal);
+
+        // 5. Stage 5 world-space dandelion seeds, pollen/fireflies, butterflies, leaves, petals & air ripples.
+        self.particles.draw(cam, t, pal);
+    }
+}

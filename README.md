@@ -1,24 +1,34 @@
 # Open Sky
 
-A clean, soft, Ghibli-inspired interactive alpine horizon built with **Rust + Macroquad** (runs natively on desktop and in the browser via WebAssembly with zero extra dependencies).
+A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with **Rust + Macroquad 0.4** (runs natively on desktop and in the browser via WebAssembly with zero extra dependencies). Press **`V`** anytime to toggle back to the original **2D illustrated Open Sky** fallback.
 
-## Visual Highlights
-- **Smooth Dawn -> Noon -> Golden Hour -> Night:** Banding-free GPU vertex-gradient skies, soft horizon glow bloom, drifting cirrus wisps, feathered sunlit rays by day, and a luminous crescent moon with twinkling sparkle stars and shooting stars at night.
-- **Painterly Clouds & Soaring Birds:** Soft, unified cumulus clouds with airy feathered edges, gentle bobbing, and curved gull-wing birds alternating between flapping and gliding.
-- **Misty Alpine Mountains:** Layered gradient mountain ranges melting smoothly into valley haze, feathered snow caps, sunlit/shaded flanks, animated mist ribbons, and soft rolling foothills.
-- **Living Rolling Meadow:** Traveling diagonal wind waves with sunlit grass sheen, drifting cloud shadows, tapered vertex-shaded grass blades, grounded horizon hedgerows, mossy corner river stones, delicate ferns, and pastel wildflowers.
-- **Hero Tree & Atmosphere:** Smoothly jointed left-edge hero tree with dappled canopy light and tumbling leaves, silky radiating dandelion seeds, pastel meadow butterflies, warm sunlit pollen motes that turn into softly breathing fireflies after dark, and expanding click air-ripples.
-- **Frosted-Glass HUD:** Seamless translucent pill bar with a smooth sliding preset indicator, draggable sky-time scrubber, Calm / Breeze / Gust wind toggle, auto-fading hint, and a pure Zen hide/restore mode.
+## Features
+- **True 3D Free-Look World:** Walk, sprint, and fly across a sweeping `540 × 540` rolling valley basin (`WORLD_MAX_RADIUS = 195`) with smooth terrain collision, natural eye height, and 360° perspective depth.
+- **Smooth Dawn -> Noon -> Golden Hour -> Night:** Banding-free GLSL ES 1.00 sky dome matching Open Sky's soft palettes, horizon glow bloom, drifting cirrus wisps, refined sunlit halo by day, and a crisp carved crescent moon with twinkling tinted stars and shooting stars at night.
+- **360° Misty Alpine Mountains:** Three concentric ridged mountain rings encircling the valley with soft half-Lambert lighting, feathered gully-modulated snow caps, and atmospheric valley mist.
+- **Expansive Meadow, Grass & Flora:** Chunked `340 × 340` wind-swaying 3D curved grass field (distance + frustum culled) with a lush central carpet, 180 pastel wildflower drifts with cupped 3D blossoms, and 28 mossy river-stone clusters.
+- **Hero Tree & Valley Groves:** Iconic left-vista hero tree landmark with curved trunk, flared roots, sweeping boughs, and rounded wind-breathing Ghibli foliage clusters — plus ~68 distant grove trees and 26 grounded hedgerow shrubs across all 360° with soft alpha-blended contact shadows.
+- **Drifting Clouds, Flocks & Living Particles:** 22 velvety multi-puff 3D cumulus clouds, 20 soaring gull-wing birds across 4 flocks, 120 ambient pollen motes that turn into softly breathing emerald-gold fireflies after dusk, 52 wispy dandelion seeds, 28 valley-following pastel butterflies with hinged flapping wings, tumbling leaves, floating petals, and expanding 3D air-ripple rings.
+- **Shared Frosted-Glass HUD:** Preserved 2D overlay rendered after `set_default_camera()` with smooth sliding preset indicator, draggable sky-time scrubber, **Calm / Breeze / Gust** wind cycle, auto-fading hint, and pure Zen mode.
 
 ## Controls
+
+### 3D Mode *(default)*
 | Input | Action |
 | --- | --- |
-| **Mouse move** | Soft parallax depth shift across sky, stars, clouds, and mountains; gently parts grass with motion wake, brushes wildflowers & ferns, rustles the hero tree canopy, nudges clouds, and scatters birds, butterflies & dandelion seeds |
-| **Click / Space** | Context-aware soft ripple: expands an air-ripple ring and releases dandelion seeds in the sky, puffs clouds, shakes loose fluttering leaves from the tree canopy, sends a wave ripple with pastel petals across the meadow, or summons a shooting star in the high night sky |
-| **Scroll wheel / Drag sky bar** | Smoothly scrub time of day from **Dawn -> Noon -> Golden Hour -> Night** |
-| **`1` / `2` / `3` / `4`** (or glass pills / **Left & Right** arrows) | Glide smoothly between **Dawn**, **Noon**, **Golden Hour**, and **Night** |
-| **`B`** (or Wind pill) | Cycle wind strength: **Calm -> Breeze -> Gust** |
-| **`H`** (or **Zen** pill) | Hide or show the frosted-glass HUD (click the corner `Show UI` pill to restore) |
+| **Click sky** / **Drag** | Lock pointer for 360° free-look (**`Esc`** releases) or drag without locking |
+| **`W` / `A` / `S` / `D`** *(or arrows)* | Walk forward, left, backward, right |
+| **`Space` / `Ctrl`** | Smooth free-flight upward / downward (rests at natural walking height on terrain) |
+| **`Shift`** | Sprint / faster flight |
+| **`F`** *(or click while cursor is locked)* | Release a 3D burst of wispy dandelion seeds, pastel petals & an air-ripple ring |
+| **Scroll wheel / Drag sky bar** | Smoothly scrub time of day (**Dawn -> Noon -> Golden Hour -> Night**) |
+| **`1` / `2` / `3` / `4`** *(or HUD pills)* | Glide smoothly between **Dawn**, **Noon**, **Golden Hour**, and **Night** |
+| **`B`** *(or Wind pill)* | Cycle **Calm -> Breeze -> Gust** (shakes loose extra leaves from nearby trees!) |
+| **`H`** *(or **Zen** pill)* | Hide / show the frosted-glass HUD |
+| **`V`** | Toggle between **3D World** and the original **2D Illustrated Scene** |
+
+### 2D Fallback Mode *(press `V`)*
+All original 2D interactions remain intact: mouse parallax & grass parting, context-aware clicks (meadow wave ripples, petals, cloud puffs, tree leaf bursts, night shooting stars), `Space` seed burst, arrow keys, `1`–`4`, `B`, and `H`.
 
 ## Run Natively (Desktop Window)
 ```powershell
@@ -33,20 +43,29 @@ python -m http.server 8080
 ```
 Then open `http://localhost:8080`.
 
-> Automated deployment to GitHub Pages is configured via `.github/workflows/deploy.yml` on pushes to `main`.
+> All custom 3D shaders strictly target **GLSL ES 1.00** (explicit `color0 / 255.0`, matched vertex/fragment uniform precision, explicit alpha `BlendState`, tight depth ratio, and every mesh capped safely below Macroquad's 5,000-index drawcall limit) for clean compatibility across desktop OpenGL and WebGL 1/2. Automated deployment to GitHub Pages runs via `.github/workflows/deploy.yml` on pushes to `main`.
 
 ## Project Structure
 ```text
 src/
-  main.rs       # App loop, smooth easing, parallax, context-aware click interactions
-  palette.rs    # Time-of-day palettes, color math, GPU gradient/glow/glass mesh helpers
-  sky.rs        # Sky gradient, stars, shooting stars, sun/moon, clouds, birds
-  mountains.rs  # Layered misty alpine ranges, feathered snow caps, valley mist ribbons
-  grass.rs      # Rolling plain, wind waves, grass ripples, tufts, flowers, ferns, rocks
-  trees.rs      # Distant grove, horizon hedgerows, hero tree, falling leaf simulation
-  particles.rs  # Wispy dandelion seeds, pollen/fireflies, butterflies, petals, air ripples
-  hud.rs        # Frosted-glass pill bar, sky-time scrubber, wind cycle & Zen toggle
+  main.rs          # App loop, easing, 3D/2D mode toggle (V), shared HUD overlay
+  palette.rs       # Shared time-of-day palettes, color math, 2D gradient/glass helpers
+  hud.rs           # Shared frosted-glass HUD, sky scrubber, wind cycle & Zen mode
+
+  camera3d.rs      # Smooth Y-up FPS camera, pointer lock + drag fallback, terrain clamp
+  world3d.rs       # 3D valley terrain chunks, sky dome + crescent moon, scene orchestrator
+  foliage3d.rs     # Batched 3D grass wind shader, cupped wildflowers, mossy river stones
+  trees3d.rs       # Hero 3D tree, ~68 grove trees, hedgerows, soft contact shadows
+  mountains3d.rs   # 3 concentric 360° ridged alpine mountain rings with snow & mist
+  sky3d.rs         # 22 puffy 3D clouds, twinkling star sphere, shooting stars, 20 birds
+  particles3d.rs   # World-space seeds, pollen/fireflies, butterflies, leaves, petals, rings
+
+  sky.rs           # Original 2D sky (fallback)
+  mountains.rs     # Original 2D mountains (fallback)
+  grass.rs         # Original 2D meadow (fallback)
+  trees.rs         # Original 2D hero tree & grove (fallback)
+  particles.rs     # Original 2D particles (fallback)
 web/
-  index.html    # Opaque WebGL host page for the WASM build
-build-wasm.ps1  # Helper script to compile and copy open_sky.wasm into web/
+  index.html       # Opaque WebGL host page for the WASM build
+build-wasm.ps1     # Helper script to compile and copy open_sky.wasm into web/
 ```

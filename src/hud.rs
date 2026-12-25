@@ -35,10 +35,10 @@ pub fn hud_bounds(w: f32, h: f32) -> (f32, f32, f32, f32) {
 
 pub fn is_over_hud(w: f32, h: f32, mouse: (f32, f32), show_hud: bool) -> bool {
     if !show_hud {
-        return mouse.0 > w - 104.0 && mouse.1 > h - 54.0;
+        return mouse.0 > w - 112.0 && mouse.1 > h - 62.0;
     }
     let (x, y, tw, th) = hud_bounds(w, h);
-    mouse.0 >= x - 8.0 && mouse.0 <= x + tw + 8.0 && mouse.1 >= y - 8.0 && mouse.1 <= y + th + 8.0
+    mouse.0 >= x - 16.0 && mouse.0 <= x + tw + 16.0 && mouse.1 >= y - 16.0 && mouse.1 <= y + th + 20.0
 }
 
 #[allow(clippy::too_many_arguments)]
