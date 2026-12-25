@@ -207,14 +207,158 @@ struct Seed {
     life: f32,
 }
 
-struct GrassBlade {
+struct GrassTuft {
     nx: f32,
-    ny: f32,
-    height: f32,
-    thickness: f32,
-    bend: f32,
-    bend_vel: f32,
+    depth: f32,
+    scale: f32,
+    variant: usize,
     phase: f32,
+    flip: bool,
+}
+
+struct Leaf {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    rot: f32,
+    vrot: f32,
+    phase: f32,
+    size: f32,
+    tint: f32,
+    life: f32,
+}
+
+fn hash_u32(mut x: u32) -> f32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    (x as f32) / (u32::MAX as f32)
+}
+
+
+/// Draws one tapered, gently curved blade using two polygon segments.
+/// The separate segments create a soft bend without stretching a repeated texture.
+fn draw_grass_blade(
+    x: f32,
+    base_y: f32,
+    height: f32,
+    width: f32,
+    lean: f32,
+    color: Color,
+    highlight: Color,
+) {
+    let mid_x = x + lean * 0.34;
+    let mid_y = base_y - height * 0.52;
+    let tip_x = x + lean;
+    let tip_y = base_y - height;
+
+    let base_l = vec2(x - width * 0.5, base_y);
+    let base_r = vec2(x + width * 0.5, base_y);
+    let mid_l = vec2(mid_x - width * 0.31, mid_y);
+    let mid_r = vec2(mid_x + width * 0.31, mid_y);
+    let tip = vec2(tip_x, tip_y);
+
+    draw_triangle(base_l, base_r, mid_r, color);
+    draw_triangle(base_l, mid_r, mid_l, color);
+    draw_triangle(mid_l, mid_r, tip, highlight);
+    draw_line(
+        x,
+        base_y - 1.0,
+        tip_x,
+        tip_y + height * 0.08,
+        (width * 0.12).max(0.45),
+        highlight,
+    );
+}
+
+/// Small irregular clumps of meadow foliage make the ground read as a continuous
+/// living field rather than a row of identical billboard sprites.
+fn draw_meadow_clump(
+    x: f32,
+    y: f32,
+    depth: f32,
+    phase: f32,
+    wind: f32,
+    palette: &Palette,
+    mouse: (f32, f32),
+    time: f32,
+) {
+    let scale = lerp(0.38, 1.35, depth);
+    let sway_wave = ((time * 1.25 - phase) * wind).sin();
+    let dx = x - mouse.0;
+    let dy = y - mouse.1;
+    let dist = (dx * dx + dy * dy).sqrt();
+    let cursor_push = if dist < 150.0 && dist > 1.0 {
+        (1.0 - dist / 150.0) * if dx >= 0.0 { 1.0 } else { -1.0 }
+    } else {
+        0.0
+    };
+    let sway = sway_wave * 2.4 * scale * wind + cursor_push * 8.0 * scale;
+
+    let root = lerp_color(palette.grass_base, palette.plain_bottom, 0.28);
+    let mid = lerp_color(palette.plain_top, palette.grass_base, 0.40);
+    let lit = lerp_color(palette.grass_tip, rgb(204, 226, 124), 0.28);
+
+    // Low rounded foliage at the base, with a darker underside for depth.
+    draw_ellipse(
+        x,
+        y - 1.0 * scale,
+        15.5 * scale,
+        4.8 * scale,
+        0.0,
+        root,
+    );
+    draw_ellipse(
+        x - 1.0 * scale,
+        y - 2.2 * scale,
+        12.0 * scale,
+        3.4 * scale,
+        0.0,
+        mid,
+    );
+
+    // A varied fan of blades. Their roots stay fixed while the tips sway.
+    let blade_count = 7;
+    for i in 0..blade_count {
+        let f = i as f32 / (blade_count - 1) as f32;
+        let offset = (f - 0.5) * 16.0 * scale;
+        let h_jitter = ((phase * 3.7 + i as f32 * 2.13).sin() * 0.5 + 0.5);
+        let height = (8.0 + h_jitter * 15.0 + depth * 25.0) * scale;
+        let width = (1.6 + h_jitter * 1.4) * scale;
+        let lean = ((f - 0.5) * 15.0 + sway) * scale;
+        let blade_color = if i % 3 == 0 { root } else { mid };
+        let blade_highlight = if i % 2 == 0 {
+            lit
+        } else {
+            lerp_color(mid, lit, 0.38)
+        };
+        draw_grass_blade(
+            x + offset,
+            y,
+            height,
+            width,
+            lean,
+            blade_color,
+            blade_highlight,
+        );
+    }
+
+    // Tiny warm meadow flowers appear sparingly, mostly in the middle distance.
+    if phase.sin() > 0.76 && depth > 0.22 && depth < 0.88 {
+        let fx = x + sway * 0.42 + (phase * 4.0).sin() * 4.0 * scale;
+        let fy = y - (15.0 + depth * 17.0) * scale;
+        let flower = if phase.cos() > 0.0 {
+            rgb(255, 226, 145)
+        } else {
+            rgb(255, 241, 220)
+        };
+        draw_line(x, y - 2.0 * scale, fx, fy + 2.0 * scale, 0.8 * scale, root);
+        draw_circle(fx, fy, 2.0 * scale, flower);
+        draw_circle(fx, fy, 0.75 * scale, rgb(224, 164, 70));
+    }
 }
 
 fn make_cloud(x: f32, y: f32, scale: f32, depth: f32) -> Cloud {
@@ -237,11 +381,19 @@ fn make_cloud(x: f32, y: f32, scale: f32, depth: f32) -> Cloud {
     }
 }
 
-fn mountain_height(nx: f32, seed: f32, amp: f32) -> f32 {
-    let a = ((nx * 4.2 + seed).sin() * 0.5 + 0.5).powf(1.35);
-    let b = ((nx * 9.5 + seed * 2.1).sin() * 0.5 + 0.5) * 0.42;
-    let c = ((nx * 19.0 + seed * 3.7).cos() * 0.5 + 0.5) * 0.14;
-    (a * 0.62 + b + c) * amp
+/// Ridged multifractal silhouette that produces sharp alpine crests and broad valleys
+/// instead of smooth sine-wave bumps.
+fn mountain_height(nx: f32, seed: f32, amp: f32, sharpness: f32) -> f32 {
+    let ridge = |x: f32, freq: f32, off: f32| -> f32 {
+        let s = (x * freq + off).sin().abs();
+        (1.0 - s).powf(sharpness)
+    };
+    let macro_peak = ridge(nx, 3.1, seed);
+    let mid_ridge = ridge(nx, 6.8, seed * 1.9 + 1.3) * 0.44;
+    let fine_spur = ridge(nx, 14.5, seed * 3.1 + 0.7) * 0.16;
+    let micro_crag = ((nx * 29.0 + seed * 5.2).sin().abs()) * 0.04;
+    let envelope = 0.72 + 0.28 * ((nx * 2.2 + seed * 0.6).sin() * 0.5 + 0.5);
+    ((macro_peak * 0.74 + mid_ridge + fine_spur - micro_crag).max(0.0) * envelope) * amp
 }
 
 fn draw_sky_gradient(w: f32, h: f32, p: &Palette) {
@@ -259,6 +411,20 @@ fn draw_sky_gradient(w: f32, h: f32, p: &Palette) {
     }
 }
 
+/// Soft translucent mist band that separates mountain planes for atmospheric depth.
+fn draw_haze_band(w: f32, y_top: f32, height: f32, color: Color, max_alpha: f32) {
+    let bands = 10;
+    let bh = (height / bands as f32) + 1.0;
+    for i in 0..bands {
+        let t = i as f32 / (bands - 1) as f32;
+        let bell = (t * std::f32::consts::PI).sin();
+        let mut c = color;
+        c.a = max_alpha * bell;
+        draw_rectangle(0.0, y_top + i as f32 * (height / bands as f32), w, bh, c);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_mountain_range(
     w: f32,
     h: f32,
@@ -266,39 +432,118 @@ fn draw_mountain_range(
     amp: f32,
     seed: f32,
     parallax_x: f32,
+    sharpness: f32,
     color: Color,
+    sun_tint: Color,
+    shadow_tint: Color,
+    sun_dir: f32,
     snow_cap: Option<Color>,
+    add_treeline: bool,
 ) {
-    let steps = 72;
+    let steps = 112;
     let dx = w / steps as f32;
+
+    let mut xs = Vec::with_capacity(steps + 1);
+    let mut ys = Vec::with_capacity(steps + 1);
+    let mut nxs = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let x = i as f32 * dx;
+        let nx = (x + parallax_x) / w;
+        let y = base_y - mountain_height(nx, seed, amp, sharpness);
+        xs.push(x);
+        ys.push(y);
+        nxs.push(nx);
+    }
+
+    let lit_base = lerp_color(color, sun_tint, 0.22);
+    let shade_base = lerp_color(color, shadow_tint, 0.26);
+
     for i in 0..steps {
-        let x0 = i as f32 * dx;
-        let x1 = x0 + dx + 0.6;
-        let nx0 = (x0 + parallax_x) / w;
-        let nx1 = (x1 + parallax_x) / w;
-        let y0 = base_y - mountain_height(nx0, seed, amp);
-        let y1 = base_y - mountain_height(nx1, seed, amp);
+        let x0 = xs[i];
+        let x1 = xs[i + 1] + 0.7;
+        let y0 = ys[i];
+        let y1 = ys[i + 1];
+        let nx0 = nxs[i];
+        let nx1 = nxs[i + 1];
 
-        draw_triangle(vec2(x0, y0), vec2(x1, y1), vec2(x0, h), color);
-        draw_triangle(vec2(x1, y1), vec2(x1, h), vec2(x0, h), color);
+        let slope = (y1 - y0) / dx.max(1.0);
+        let facing = (-slope * sun_dir * 1.8).clamp(-1.0, 1.0);
+        let light_k = (facing * 0.5 + 0.5).powf(0.9);
+        let face_col = lerp_color(shade_base, lit_base, light_k);
 
-        // Clean sunlit snow cap near the highest alpine ridges
+        let base_col = lerp_color(face_col, shadow_tint, 0.32);
+        draw_triangle(vec2(x0, y0), vec2(x1, y1), vec2(x0, h), face_col);
+        draw_triangle(vec2(x1, y1), vec2(x1, h), vec2(x0, h), base_col);
+
         if let Some(snow) = snow_cap {
-            let snow_line = base_y - amp * 0.64;
-            if y0 < snow_line || y1 < snow_line {
-                let sy0 = y0.min(snow_line + 14.0);
-                let sy1 = y1.min(snow_line + 14.0);
+            let gully_dip = ((nx0 * 24.0 + seed * 4.3).sin() * 0.5 + 0.5) * amp * 0.14;
+            let snow_var0 = (nx0 * 11.5 + seed * 2.7).cos() * amp * 0.06;
+            let snow_var1 = (nx1 * 11.5 + seed * 2.7).cos() * amp * 0.06;
+            let snow_line0 = base_y - amp * 0.56 + gully_dip * 0.55 + snow_var0;
+            let snow_line1 = base_y - amp * 0.56 + gully_dip * 0.55 + snow_var1;
+
+            if y0 < snow_line0 || y1 < snow_line1 {
+                let sy0 = snow_line0.max(y0 + 3.0);
+                let sy1 = snow_line1.max(y1 + 3.0);
+                let snow_shade = lerp_color(snow, shadow_tint, 0.34);
+                let s_col = lerp_color(snow_shade, snow, (light_k * 1.15).clamp(0.0, 1.0));
+
+                draw_triangle(vec2(x0, y0), vec2(x1, y1), vec2(x0, sy0), s_col);
+                draw_triangle(vec2(x1, y1), vec2(x1, sy1), vec2(x0, sy0), s_col);
+            }
+        }
+    }
+
+    if snow_cap.is_some() {
+        for i in 2..(steps - 1) {
+            if ys[i] < ys[i - 1] && ys[i] <= ys[i + 1] && ys[i] < base_y - amp * 0.42 {
+                let peak_x = xs[i];
+                let peak_y = ys[i];
+                let drift = sun_dir * -1.0;
+                let spur_len = (base_y - peak_y) * 0.85;
+                let mid_x = peak_x + drift * spur_len * 0.22;
+                let mid_y = peak_y + spur_len * 0.46;
+                let foot_x = peak_x + drift * spur_len * 0.58;
+                let foot_y = peak_y + spur_len * 1.05;
+                let facet_w = spur_len * 0.28;
+
+                let mut flank = lerp_color(color, shadow_tint, 0.44);
+                flank.a = 0.46;
                 draw_triangle(
-                    vec2(x0, y0),
-                    vec2(x1, y1),
-                    vec2(x0, sy0 + 18.0),
-                    snow,
+                    vec2(peak_x, peak_y),
+                    vec2(mid_x, mid_y),
+                    vec2(mid_x + drift * facet_w, mid_y + 12.0),
+                    flank,
                 );
                 draw_triangle(
-                    vec2(x1, y1),
-                    vec2(x1, sy1 + 18.0),
-                    vec2(x0, sy0 + 18.0),
-                    snow,
+                    vec2(mid_x, mid_y),
+                    vec2(foot_x, foot_y),
+                    vec2(foot_x + drift * facet_w * 0.65, foot_y),
+                    flank,
+                );
+
+                let mut highlight = lerp_color(snow_cap.unwrap_or(color), sun_tint, 0.25);
+                highlight.a = 0.38;
+                draw_line(peak_x, peak_y, mid_x, mid_y, 1.8, highlight);
+            }
+        }
+    }
+
+    if add_treeline {
+        let tree_col = lerp_color(color, shadow_tint, 0.38);
+        let tree_lit = lerp_color(color, sun_tint, 0.12);
+        for i in (1..steps).step_by(2) {
+            let h_val = hash_u32((i as u32).wrapping_mul(2654435761) ^ 0x9e37);
+            if h_val > 0.30 {
+                let tx = xs[i] + (h_val - 0.5) * dx * 1.2;
+                let ty = ys[i] + 3.0;
+                let th = 7.0 + h_val * 11.0;
+                let tw = 3.2 + h_val * 3.0;
+                draw_triangle(
+                    vec2(tx, ty - th),
+                    vec2(tx - tw, ty + 4.0),
+                    vec2(tx + tw, ty + 4.0),
+                    if h_val > 0.68 { tree_lit } else { tree_col },
                 );
             }
         }
@@ -314,6 +559,369 @@ fn draw_plain(w: f32, h: f32, plain_y: f32, p: &Palette) {
         let col = lerp_color(p.plain_top, p.plain_bottom, t);
         draw_rectangle(0.0, plain_y + i as f32 * (total_h / bands as f32), w, bh, col);
     }
+}
+
+/// Small rounded Ghibli-style tree anchored on the distant meadow horizon.
+fn draw_distant_tree(x: f32, base_y: f32, scale: f32, sway: f32, p: &Palette, sun_dir: f32) {
+    let trunk_w = 5.0 * scale;
+    let trunk_h = 24.0 * scale;
+    let bark = lerp_color(rgb(74, 52, 42), p.sky_horizon, 0.22);
+    let shade = lerp_color(p.near_hill, p.plain_bottom, 0.38);
+    let mid = lerp_color(p.plain_top, p.near_hill, 0.35);
+    let lit = lerp_color(p.grass_tip, p.sun_core, 0.20);
+
+    let mut g_shadow = p.plain_bottom;
+    g_shadow.a = 0.28;
+    draw_ellipse(x + sun_dir * -6.0 * scale, base_y, 18.0 * scale, 4.0 * scale, 0.0, g_shadow);
+
+    draw_rectangle(x - trunk_w * 0.5, base_y - trunk_h, trunk_w, trunk_h + 2.0, bark);
+
+    let cx = x + sway * 0.6 * scale;
+    let cy = base_y - trunk_h;
+    let puffs = [
+        (-13.0, -4.0, 14.0),
+        (13.0, -3.0, 13.0),
+        (-6.0, -16.0, 17.0),
+        (8.0, -14.0, 15.0),
+        (0.0, -24.0, 16.0),
+    ];
+    for (ox, oy, r) in puffs {
+        draw_circle(cx + ox * scale, cy + (oy + 3.0) * scale, r * scale, shade);
+    }
+    for (ox, oy, r) in puffs {
+        draw_circle(cx + (ox + sun_dir * 1.5) * scale, cy + oy * scale, r * scale * 0.90, mid);
+    }
+    draw_circle(cx + sun_dir * 5.0 * scale, cy - 22.0 * scale, 10.5 * scale, lit);
+    draw_circle(cx + (sun_dir * 8.0 - 4.0) * scale, cy - 12.0 * scale, 7.5 * scale, lit);
+}
+
+fn spawn_leaf_from_canopy(cx: f32, cy: f32, canopy_r: f32, wind: f32) -> Leaf {
+    let angle = rand::gen_range(0.0, std::f32::consts::TAU);
+    let dist = rand::gen_range(0.25, 0.98) * canopy_r;
+    Leaf {
+        x: cx + angle.cos() * dist * 1.18,
+        y: cy + angle.sin() * dist * 0.78,
+        vx: rand::gen_range(28.0, 88.0) * wind,
+        vy: rand::gen_range(-18.0, 32.0),
+        rot: rand::gen_range(0.0, std::f32::consts::TAU),
+        vrot: rand::gen_range(-4.8, 4.8) * wind.max(0.7),
+        phase: rand::gen_range(0.0, std::f32::consts::TAU),
+        size: rand::gen_range(3.2, 6.2),
+        tint: rand::gen_range(0.0, 1.0),
+        life: 1.0,
+    }
+}
+
+/// Draws one tapered curved bark segment with shadow underside and sunlit rim.
+#[allow(clippy::too_many_arguments)]
+fn draw_tapered_branch(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    w0: f32,
+    w1: f32,
+    bark_dark: Color,
+    bark_mid: Color,
+    bark_lit: Color,
+) {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+    let nx = -dy / len;
+    let ny = dx / len;
+
+    let a_l = vec2(x0 + nx * w0 * 0.5, y0 + ny * w0 * 0.5);
+    let a_r = vec2(x0 - nx * w0 * 0.5, y0 - ny * w0 * 0.5);
+    let b_l = vec2(x1 + nx * w1 * 0.5, y1 + ny * w1 * 0.5);
+    let b_r = vec2(x1 - nx * w1 * 0.5, y1 - ny * w1 * 0.5);
+
+    // Underside shadow fill
+    draw_triangle(a_l, a_r, b_r, bark_dark);
+    draw_triangle(a_l, b_r, b_l, bark_mid);
+
+    // Subtle bark grain line running along the core
+    let gx0 = x0 + nx * w0 * 0.08;
+    let gy0 = y0 + ny * w0 * 0.08;
+    let gx1 = x1 + nx * w1 * 0.08;
+    let gy1 = y1 + ny * w1 * 0.08;
+    draw_line(gx0, gy0, gx1, gy1, (w1 * 0.16).max(0.7), bark_dark);
+
+    // Crisp sunlit rim along upper/outer edge
+    draw_line(
+        a_r.x,
+        a_r.y,
+        b_r.x,
+        b_r.y,
+        (w1 * 0.24).max(0.8),
+        bark_lit,
+    );
+}
+
+/// Draws a painterly Ghibli-style foliage mass out of layered angled leaf tufts
+/// with cool shadows, rich emerald body, and warm sunlit crown highlights.
+#[allow(clippy::too_many_arguments)]
+fn draw_leaf_cluster(
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    seed: u32,
+    t: f32,
+    wind: f32,
+    p: &Palette,
+    sun_dir: f32,
+    is_back: bool,
+) {
+    let deep_shadow = lerp_color(p.grass_base, p.sky_top, 0.34);
+    let shadow_em = lerp_color(p.grass_base, p.plain_bottom, 0.32);
+    let mid_green = lerp_color(p.plain_top, p.grass_base, 0.22);
+    let warm_lit = lerp_color(p.grass_tip, p.plain_top, 0.26);
+    let rim_gold = lerp_color(p.grass_tip, p.sun_core, 0.45);
+
+    let sway = (t * 1.9 + seed as f32 * 0.7).sin() * 2.8 * wind;
+    let bx = cx + sway;
+    let by = cy;
+
+    let count = if is_back { 14 } else { 22 };
+    for i in 0..count {
+        let h1 = hash_u32(seed.wrapping_mul(73856093) ^ (i as u32).wrapping_mul(19349663));
+        let h2 = hash_u32(seed.wrapping_mul(83492791) ^ (i as u32).wrapping_mul(2971215073));
+        let h3 = hash_u32(seed.wrapping_mul(15485863) ^ (i as u32).wrapping_mul(32452843));
+
+        let angle = h1 * std::f32::consts::TAU;
+        let rad = h2.sqrt() * 0.88;
+        let ox = angle.cos() * rx * rad;
+        let oy = angle.sin() * ry * rad;
+        let lx = bx + ox;
+        let ly = by + oy;
+
+        // Height + sun direction determines which color band this tuft sits in
+        let up_k = ((-oy / ry.max(1.0)) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let sun_k = ((ox / rx.max(1.0)) * sun_dir * 0.5 + 0.5).clamp(0.0, 1.0);
+        let light = (up_k * 0.68 + sun_k * 0.32).clamp(0.0, 1.0);
+
+        let col = if is_back {
+            lerp_color(deep_shadow, shadow_em, light * 0.85)
+        } else if light < 0.30 {
+            lerp_color(deep_shadow, shadow_em, light / 0.30)
+        } else if light < 0.58 {
+            lerp_color(shadow_em, mid_green, (light - 0.30) / 0.28)
+        } else if light < 0.82 {
+            lerp_color(mid_green, warm_lit, (light - 0.58) / 0.24)
+        } else {
+            lerp_color(warm_lit, rim_gold, (light - 0.82) / 0.18)
+        };
+
+        let rw = rx * (0.20 + h3 * 0.22);
+        let rh = ry * (0.18 + h1 * 0.20);
+        let tilt = (h2 - 0.5) * 0.85 + wind * 0.08;
+        draw_ellipse(lx, ly, rw, rh, tilt, col);
+
+        // Crisp pointed leaf-sprig flicks around the outer rim of the cluster
+        if !is_back && rad > 0.45 && h3 > 0.38 {
+            let flick_a = angle + wind * 0.14 + (t * 2.5 + h1 * 6.0).sin() * 0.08;
+            let fx = lx + flick_a.cos() * rw * 1.15;
+            let fy = ly + flick_a.sin() * rh * 1.15;
+            let p_l = vec2(lx - flick_a.sin() * rh * 0.34, ly + flick_a.cos() * rh * 0.34);
+            let p_r = vec2(lx + flick_a.sin() * rh * 0.34, ly - flick_a.cos() * rh * 0.34);
+            draw_triangle(p_l, p_r, vec2(fx, fy), col);
+        }
+    }
+}
+
+/// High-detail foreground hero tree framed half-off the left viewport edge.
+/// Branches weave visibly between back and front foliage layers, swaying with wind.
+fn draw_hero_tree(
+    base_x: f32,
+    base_y: f32,
+    scale: f32,
+    t: f32,
+    wind: f32,
+    p: &Palette,
+    sun_dir: f32,
+) -> (f32, f32, f32) {
+    let sway = (t * 1.35).sin() * 5.0 * wind + (t * 2.9).sin() * 2.0 * wind;
+
+    let bark_deep = lerp_color(rgb(36, 24, 20), p.sky_top, 0.22);
+    let bark_dark = lerp_color(rgb(56, 38, 30), p.sky_top, 0.14);
+    let bark_mid = lerp_color(rgb(92, 62, 46), p.sun_core, 0.12);
+    let bark_lit = lerp_color(rgb(144, 102, 72), p.sun_core, 0.28);
+    let moss_tint = lerp_color(p.grass_base, bark_mid, 0.48);
+
+    // 1. Soft dappled ground shadow reaching across the left foreground grass
+    let mut g_shadow = p.plain_bottom;
+    g_shadow.a = 0.36;
+    draw_ellipse(base_x + 92.0 * scale, base_y + 12.0 * scale, 185.0 * scale, 28.0 * scale, 0.0, g_shadow);
+    let mut g_shadow_inner = p.plain_bottom;
+    g_shadow_inner.a = 0.24;
+    draw_ellipse(base_x + 56.0 * scale, base_y + 6.0 * scale, 118.0 * scale, 18.0 * scale, 0.0, g_shadow_inner);
+
+    // 2. Back foliage mass (drawn BEHIND trunk & branches so boughs pop in front!)
+    let b_origin_x = base_x + 18.0 * scale;
+    let back_clusters: [(f32, f32, f32, f32, u32); 7] = [
+        (36.0, -342.0, 92.0, 56.0, 101),
+        (118.0, -326.0, 84.0, 52.0, 102),
+        (196.0, -292.0, 74.0, 48.0, 103),
+        (86.0, -256.0, 88.0, 50.0, 104),
+        (168.0, -228.0, 68.0, 40.0, 105),
+        (28.0, -226.0, 76.0, 48.0, 106),
+        (134.0, -372.0, 78.0, 46.0, 107),
+    ];
+    for (ox, oy, rx, ry, sd) in back_clusters {
+        draw_leaf_cluster(
+            b_origin_x + ox * scale + sway * 0.65,
+            base_y + oy * scale,
+            rx * scale,
+            ry * scale,
+            sd,
+            t,
+            wind,
+            p,
+            sun_dir,
+            true,
+        );
+    }
+
+    // 3. Flared gnarled roots & mossy base
+    let roots = [
+        (base_x - 16.0 * scale, base_y - 68.0 * scale, base_x + 96.0 * scale, base_y + 18.0 * scale, 34.0 * scale, 8.0 * scale),
+        (base_x + 6.0 * scale, base_y - 54.0 * scale, base_x + 68.0 * scale, base_y + 26.0 * scale, 26.0 * scale, 7.0 * scale),
+        (base_x + 22.0 * scale, base_y - 38.0 * scale, base_x + 116.0 * scale, base_y + 8.0 * scale, 18.0 * scale, 4.5 * scale),
+    ];
+    for (x0, y0, x1, y1, w0, w1) in roots {
+        draw_tapered_branch(x0, y0, x1, y1, w0, w1, bark_deep, bark_dark, bark_lit);
+    }
+
+    // 4. Curved sculpted main trunk (half cropped off the left viewport edge!)
+    let t0 = (base_x + 6.0 * scale, base_y + 22.0 * scale, 76.0 * scale);
+    let t1 = (base_x + 16.0 * scale + sway * 0.05, base_y - 74.0 * scale, 62.0 * scale);
+    let t2 = (base_x + 30.0 * scale + sway * 0.14, base_y - 168.0 * scale, 50.0 * scale);
+    let t3 = (base_x + 24.0 * scale + sway * 0.24, base_y - 256.0 * scale, 38.0 * scale);
+    let t4 = (base_x + 14.0 * scale + sway * 0.34, base_y - 332.0 * scale, 24.0 * scale);
+
+    let segs = [t0, t1, t2, t3, t4];
+    for s in 0..4 {
+        draw_tapered_branch(
+            segs[s].0, segs[s].1,
+            segs[s + 1].0, segs[s + 1].1,
+            segs[s].2, segs[s + 1].2,
+            bark_deep, bark_mid, bark_lit,
+        );
+    }
+    // Vertical bark texture furrows & subtle mossy patch near the trunk base
+    for f in 0..5 {
+        let fx = -20.0 + f as f32 * 10.5;
+        let fy_end = -120.0 - (f as f32 * 22.0);
+        draw_line(
+            t0.0 + fx * scale,
+            t0.1 - 12.0 * scale,
+            t2.0 + fx * 0.65 * scale,
+            base_y + fy_end * scale,
+            (2.2 - f as f32 * 0.2) * scale,
+            if f % 2 == 0 { bark_deep } else { bark_dark },
+        );
+    }
+    draw_ellipse(t0.0 + 18.0 * scale, t0.1 - 28.0 * scale, 16.0 * scale, 32.0 * scale, 0.2, moss_tint);
+
+    // 5. Primary arching boughs, forked secondary limbs & slender twigs (clearly visible!)
+    let boughs: [((f32, f32), (f32, f32), (f32, f32), f32, f32); 4] = [
+        // Lower sweeping right bough arching dramatically out over the meadow
+        ((t2.0 + 6.0 * scale, t2.1 - 12.0 * scale), (t2.0 + 110.0 * scale + sway * 0.42, t2.1 - 58.0 * scale), (t2.0 + 216.0 * scale + sway * 0.72, t2.1 - 44.0 * scale), 26.0 * scale, 8.0 * scale),
+        // Mid-high broad reaching bough
+        ((t3.0 + 4.0 * scale, t3.1 + 4.0 * scale), (t3.0 + 116.0 * scale + sway * 0.55, t3.1 - 46.0 * scale), (t3.0 + 232.0 * scale + sway * 0.85, t3.1 - 76.0 * scale), 23.0 * scale, 6.5 * scale),
+        // Upper crown arch
+        ((t3.0, t3.1 - 10.0 * scale), (t3.0 + 82.0 * scale + sway * 0.65, t3.1 - 74.0 * scale), (t3.0 + 168.0 * scale + sway * 0.95, t3.1 - 126.0 * scale), 20.0 * scale, 5.5 * scale),
+        // High soaring top branch framing the top-left corner
+        ((t4.0, t4.1 + 8.0 * scale), (t4.0 + 62.0 * scale + sway * 0.75, t4.1 - 52.0 * scale), (t4.0 + 128.0 * scale + sway * 1.05, t4.1 - 88.0 * scale), 15.0 * scale, 4.0 * scale),
+    ];
+
+    for (p0, p1, p2, w0, w2) in boughs {
+        let w1 = (w0 + w2) * 0.52;
+        draw_tapered_branch(p0.0, p0.1, p1.0, p1.1, w0, w1, bark_deep, bark_mid, bark_lit);
+        draw_tapered_branch(p1.0, p1.1, p2.0, p2.1, w1, w2, bark_deep, bark_mid, bark_lit);
+
+        // Secondary forked twigs peeking cleanly through foliage gaps
+        draw_tapered_branch(
+            p1.0, p1.1,
+            p1.0 + 48.0 * scale + sway * 0.35, p1.1 - 38.0 * scale,
+            w1 * 0.52, 2.2 * scale,
+            bark_dark, bark_mid, bark_lit,
+        );
+        draw_tapered_branch(
+            p1.0 + 14.0 * scale, p1.1 - 4.0 * scale,
+            p1.0 + 52.0 * scale + sway * 0.4, p1.1 + 26.0 * scale,
+            w1 * 0.42, 1.8 * scale,
+            bark_deep, bark_dark, bark_mid,
+        );
+        draw_tapered_branch(
+            p2.0, p2.1,
+            p2.0 + 46.0 * scale + sway * 0.45, p2.1 - 24.0 * scale,
+            w2 * 0.75, 1.4 * scale,
+            bark_dark, bark_mid, bark_lit,
+        );
+        draw_tapered_branch(
+            p2.0, p2.1,
+            p2.0 + 38.0 * scale + sway * 0.4, p2.1 + 18.0 * scale,
+            w2 * 0.58, 1.2 * scale,
+            bark_deep, bark_dark, bark_mid,
+        );
+    }
+
+    // 6. Front layered Ghibli leaf clusters framing the boughs while keeping branch gaps open
+    let front_clusters: [(f32, f32, f32, f32, u32); 12] = [
+        // Lower-right bough leaf sprays
+        (168.0, -242.0, 58.0, 32.0, 201),
+        (238.0, -222.0, 54.0, 28.0, 202),
+        (286.0, -206.0, 42.0, 24.0, 203),
+        // Mid-high bough foliage
+        (106.0, -312.0, 68.0, 38.0, 204),
+        (192.0, -326.0, 66.0, 36.0, 205),
+        (264.0, -338.0, 52.0, 30.0, 206),
+        // Upper crown & sky-framing sprays
+        (36.0, -372.0, 78.0, 46.0, 207),
+        (124.0, -396.0, 74.0, 42.0, 208),
+        (206.0, -388.0, 58.0, 34.0, 209),
+        // Left-edge dense overhang
+        (-12.0, -296.0, 72.0, 48.0, 210),
+        (68.0, -264.0, 46.0, 26.0, 211),
+        (158.0, -432.0, 60.0, 34.0, 212),
+    ];
+    for (ox, oy, rx, ry, sd) in front_clusters {
+        draw_leaf_cluster(
+            b_origin_x + ox * scale + sway * (0.65 + (oy.abs() / 450.0) * 0.45),
+            base_y + oy * scale,
+            rx * scale,
+            ry * scale,
+            sd,
+            t,
+            wind,
+            p,
+            sun_dir,
+            false,
+        );
+    }
+
+    // Return canopy center & radius biased toward the visible rightward boughs for leaf shedding
+    (b_origin_x + 172.0 * scale + sway * 0.7, base_y - 312.0 * scale, 138.0 * scale)
+}
+
+fn draw_leaf_particle(l: &Leaf, p: &Palette) {
+    let c0 = lerp_color(p.grass_tip, p.plain_top, 0.35);
+    let c1 = lerp_color(p.grass_tip, p.sun_core, 0.42);
+    let mut col = lerp_color(c0, c1, l.tint);
+    col.a = (l.life * 0.92).clamp(0.0, 1.0);
+
+    let ca = l.rot.cos();
+    let sa = l.rot.sin();
+    let len = l.size * 1.45;
+    let wid = l.size * 0.65;
+    let tip = vec2(l.x + ca * len, l.y + sa * len);
+    let back = vec2(l.x - ca * len, l.y - sa * len);
+    let side_l = vec2(l.x - sa * wid, l.y + ca * wid);
+    let side_r = vec2(l.x + sa * wid, l.y - ca * wid);
+    draw_triangle(tip, side_l, back, col);
+    draw_triangle(tip, back, side_r, col);
 }
 
 fn draw_pill_button(
@@ -393,20 +1001,28 @@ async fn main() {
         })
         .collect();
 
-    let mut grass: Vec<GrassBlade> = (0..340)
-        .map(|i| {
-            let row = (i as f32 / 340.0).powf(0.82);
-            GrassBlade {
-                nx: rand::gen_range(0.0, 1.0),
-                ny: row,
-                height: lerp(18.0, 58.0, row) * rand::gen_range(0.8, 1.2),
-                thickness: lerp(1.4, 3.2, row),
-                bend: 0.0,
-                bend_vel: 0.0,
+    // Pre-generate staggered meadow clumps across many perspective bands.
+    // More small clumps sit near the horizon; fewer, larger clumps anchor the foreground.
+    let mut tufts: Vec<GrassTuft> = Vec::new();
+    let rows = 32usize;
+    for r in 0..rows {
+        let depth = (r as f32 + 0.5) / rows as f32;
+        let count = lerp(72.0, 28.0, depth) as usize;
+        for c in 0..count {
+            let jitter_x = rand::gen_range(-0.48, 0.48) / count as f32;
+            let nx = ((c as f32 + 0.5) / count as f32 + jitter_x).clamp(-0.05, 1.05);
+            let jitter_d = rand::gen_range(-0.012, 0.012);
+            tufts.push(GrassTuft {
+                nx,
+                depth: (depth + jitter_d).clamp(0.0, 1.0),
+                scale: rand::gen_range(0.72, 1.28),
+                variant: 0,
                 phase: rand::gen_range(0.0, 6.28),
-            }
-        })
-        .collect();
+                flip: false,
+            });
+        }
+    }
+    tufts.sort_by(|a, b| a.depth.partial_cmp(&b.depth).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut seeds: Vec<Seed> = (0..26)
         .map(|_| Seed {
@@ -419,6 +1035,10 @@ async fn main() {
             life: 1.0,
         })
         .collect();
+
+    let mut leaves: Vec<Leaf> = Vec::new();
+    let mut leaf_spawn_acc: f32 = 0.0;
+    let mut prev_breeze_high: bool = false;
 
     loop {
         let dt = get_frame_time().min(0.05);
@@ -520,71 +1140,176 @@ async fn main() {
             draw_line(b.x, b.y, b.x + b.size, b.y + flap, 1.8, col);
         }
 
-        // 6. Three-Layer Alpine Mountains with Parallax & Snow Caps
+        // 6. Three-Layer Alpine Mountains with Ridges, Lighting, Snow Caps & Mist
         let px_offset = (smooth_mx - 0.5) * 75.0;
+        let sun_dir = lerp(-0.92, 0.92, time_of_day);
+        let shadow_tint = lerp_color(pal.sky_top, rgb(22, 34, 62), 0.35);
+
         draw_mountain_range(
             w,
             h,
             h * 0.65,
-            h * 0.25,
+            h * 0.27,
             1.2,
             px_offset * 0.35,
+            1.55,
             pal.far_mountain,
+            pal.sun_core,
+            shadow_tint,
+            sun_dir,
             Some(pal.snow_cap),
+            false,
         );
+        draw_haze_band(w, h * 0.50, h * 0.20, pal.sky_horizon, 0.32);
+
         draw_mountain_range(
             w,
             h,
             h * 0.69,
-            h * 0.16,
+            h * 0.17,
             4.8,
             px_offset * 0.65,
+            1.35,
             pal.mid_mountain,
-            None,
+            pal.sun_core,
+            shadow_tint,
+            sun_dir,
+            Some(lerp_color(pal.snow_cap, pal.far_mountain, 0.28)),
+            false,
         );
+        draw_haze_band(w, h * 0.57, h * 0.15, pal.sky_horizon, 0.22);
+
         draw_mountain_range(
             w,
             h,
             h * 0.74,
-            h * 0.08,
+            h * 0.085,
             9.1,
             px_offset * 0.95,
+            1.12,
             pal.near_hill,
+            pal.sun_core,
+            shadow_tint,
+            sun_dir,
             None,
+            true,
         );
 
-        // 7. Open Sunlit Plains
-        let plain_y = h * 0.72;
+        // 7. Lush Ghibli-style alpine meadow: layered foliage, curved blades and flowers.
+        let plain_y = h * 0.68;
+        let plain_h = h - plain_y;
         draw_plain(w, h, plain_y, &pal);
 
-        // 8. Wind-Reactive Grass Blades across the Plains
-        for g in &mut grass {
-            let gx = g.nx * w;
-            let gy = plain_y + 10.0 + g.ny * (h - plain_y - 12.0);
-            let gust = ((t * 1.9 * wind_strength) + g.nx * 9.0 + g.phase).sin() * 14.0 * wind_strength;
+        // Distant grove trees along the horizon & gentle midground
+        let tree_sway = (t * 1.35).sin() * 2.2 * wind_strength;
+        draw_distant_tree(w * 0.72, plain_y + 12.0, 0.95, tree_sway, &pal, sun_dir);
+        draw_distant_tree(w * 0.76, plain_y + 18.0, 1.25, tree_sway * 1.1, &pal, sun_dir);
+        draw_distant_tree(w * 0.80, plain_y + 15.0, 1.05, tree_sway * 0.9, &pal, sun_dir);
+        draw_distant_tree(w * 0.85, plain_y + 20.0, 1.35, tree_sway * 1.15, &pal, sun_dir);
+        draw_distant_tree(w * 0.91, plain_y + 14.0, 0.88, tree_sway * 0.85, &pal, sun_dir);
+        draw_distant_tree(w * 0.34, plain_y + 10.0, 0.72, tree_sway * 0.75, &pal, sun_dir);
+        draw_distant_tree(w * 0.38, plain_y + 13.0, 0.86, tree_sway * 0.8, &pal, sun_dir);
 
-            let dx = gx - mouse.0;
-            let dy = gy - mouse.1;
-            let dist = (dx * dx + dy * dy).sqrt();
-            let cursor_push = if dist < 95.0 && dist > 1.0 {
-                let sign = if dx >= 0.0 { 1.0 } else { -1.0 };
-                sign * ((95.0 - dist) / 95.0) * 34.0
-            } else {
-                0.0
-            };
+        for tf in &tufts {
+            let depth = tf.depth;
+            let base_x = tf.nx * (w + 140.0) - 70.0;
+            let base_y = plain_y + 5.0 + depth.powf(1.42) * (plain_h + 22.0);
 
-            let target_bend = gust + cursor_push;
-            let force = (target_bend - g.bend) * 28.0;
-            g.bend_vel = (g.bend_vel + force * dt) * 0.84;
-            g.bend += g.bend_vel * dt;
+            // Keep the far field fine and hazy, while foreground clumps become expressive.
+            draw_meadow_clump(
+                base_x,
+                base_y,
+                depth,
+                tf.phase,
+                wind_strength,
+                &pal,
+                mouse,
+                t,
+            );
 
-            let tip_x = gx + g.bend;
-            let tip_y = gy - g.height + g.bend.abs() * 0.18;
-            let mid_x = gx + g.bend * 0.42;
-            let mid_y = gy - g.height * 0.52;
+            // A few separate foreground blades break up the silhouette and add scale.
+            if depth > 0.45 && (tf.phase * 2.7).sin() > -0.45 {
+                let extra_height = (18.0 + depth * 31.0) * tf.scale;
+                let sway = (t * 1.7 + tf.phase).sin() * 5.0 * wind_strength;
+                let blade_root = lerp_color(pal.grass_base, pal.plain_bottom, 0.22);
+                let blade_lit = lerp_color(pal.grass_tip, rgb(210, 230, 132), 0.35);
+                draw_grass_blade(
+                    base_x + 5.0 * tf.scale,
+                    base_y,
+                    extra_height,
+                    2.2 * tf.scale,
+                    sway + 7.0 * tf.scale,
+                    blade_root,
+                    blade_lit,
+                );
+            }
+        }
 
-            draw_line(gx, gy, mid_x, mid_y, g.thickness, pal.grass_base);
-            draw_line(mid_x, mid_y, tip_x, tip_y, g.thickness * 0.72, pal.grass_tip);
+        // 8. Hero big tree framed half-off the left edge + breeze-driven leaf shedding
+        let tree_scale = (h / 760.0).clamp(0.82, 1.45) * 1.38;
+        let (canopy_cx, canopy_cy, canopy_r) = draw_hero_tree(
+            -w * 0.008,
+            h * 0.91,
+            tree_scale,
+            t,
+            wind_strength,
+            &pal,
+            sun_dir,
+        );
+
+        let breeze_high = wind_strength > 1.5;
+        if breeze_high && !prev_breeze_high {
+            for _ in 0..18 {
+                leaves.push(spawn_leaf_from_canopy(canopy_cx, canopy_cy, canopy_r, wind_strength));
+            }
+        }
+        prev_breeze_high = breeze_high;
+
+        let spawn_rate = if breeze_high { 14.0 } else { 0.8 * wind_strength };
+        leaf_spawn_acc += spawn_rate * dt;
+        while leaf_spawn_acc >= 1.0 {
+            leaf_spawn_acc -= 1.0;
+            leaves.push(spawn_leaf_from_canopy(canopy_cx, canopy_cy, canopy_r, wind_strength));
+        }
+        if leaves.len() > 200 {
+            leaves.drain(0..(leaves.len() - 200));
+        }
+
+        leaves.retain_mut(|lf| {
+            let flutter = (t * 4.2 + lf.phase).sin();
+            let target_vx = (58.0 + 36.0 * flutter) * wind_strength;
+            lf.vx += (target_vx - lf.vx) * dt * 1.6;
+            lf.vy += (28.0 + 38.0 * (t * 3.1 + lf.phase).cos() - lf.vy) * dt * 2.2;
+            lf.x += lf.vx * dt;
+            lf.y += lf.vy * dt;
+            lf.rot += lf.vrot * dt;
+            if lf.x > w * 0.96 || lf.y > h - 18.0 {
+                lf.life -= dt * 0.7;
+            }
+            lf.life > 0.0 && lf.x < w + 40.0 && lf.y < h + 30.0
+        });
+
+        for lf in &leaves {
+            draw_leaf_particle(lf, &pal);
+        }
+
+        // Soft foreground leaf silhouettes frame the lower edge without forming a wall.
+        let edge_count = 64;
+        for i in 0..edge_count {
+            let x = i as f32 / (edge_count - 1) as f32 * w;
+            let phase = i as f32 * 1.73;
+            let base_y = h + 8.0;
+            let height = 20.0 + (phase.sin() * 0.5 + 0.5) * 34.0;
+            let lean = (t * 1.4 + phase).sin() * 9.0 * wind_strength;
+            draw_grass_blade(
+                x,
+                base_y,
+                height,
+                4.0,
+                lean,
+                lerp_color(pal.grass_base, pal.plain_bottom, 0.25),
+                lerp_color(pal.grass_tip, pal.grass_base, 0.35),
+            );
         }
 
         // 9. Floating Dandelion Seeds (Click anywhere above HUD to release more)
