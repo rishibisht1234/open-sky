@@ -46,7 +46,7 @@ fn draw_mountain_range(
     snow_cap: Option<Color>,
     add_treeline: bool,
 ) {
-    let steps = 112;
+    let steps = 160;
     let dx = w / steps as f32;
 
     let mut xs = Vec::with_capacity(steps + 1);
@@ -82,11 +82,14 @@ fn draw_mountain_range(
         draw_triangle(vec2(x1, y1), vec2(x1, h), vec2(x0, h), base_col);
 
         if let Some(snow) = snow_cap {
-            let gully_dip = ((nx0 * 24.0 + seed * 4.3).sin() * 0.5 + 0.5) * amp * 0.14;
+            // Let the snowline follow each side of the ridge independently. The
+            // previous shared gully value made snow caps look like a flat band.
+            let gully0 = ((nx0 * 24.0 + seed * 4.3).sin() * 0.5 + 0.5) * amp * 0.14;
+            let gully1 = ((nx1 * 24.0 + seed * 4.3).sin() * 0.5 + 0.5) * amp * 0.14;
             let snow_var0 = (nx0 * 11.5 + seed * 2.7).cos() * amp * 0.06;
             let snow_var1 = (nx1 * 11.5 + seed * 2.7).cos() * amp * 0.06;
-            let snow_line0 = base_y - amp * 0.56 + gully_dip * 0.55 + snow_var0;
-            let snow_line1 = base_y - amp * 0.56 + gully_dip * 0.55 + snow_var1;
+            let snow_line0 = base_y - amp * 0.56 + gully0 * 0.55 + snow_var0;
+            let snow_line1 = base_y - amp * 0.56 + gully1 * 0.55 + snow_var1;
 
             if y0 < snow_line0 || y1 < snow_line1 {
                 let sy0 = snow_line0.max(y0 + 3.0);
@@ -156,6 +159,26 @@ fn draw_mountain_range(
     }
 }
 
+/// Thin, distant cloud/mist ribbons drifting across the mountain valleys.
+/// They sit between mountain layers and use low alpha so they soften depth
+/// without washing out the silhouette.
+fn draw_mountain_wisps(w: f32, h: f32, pal: &Palette) {
+    let mut mist = lerp_color(pal.sky_horizon, pal.cloud_lit, 0.38);
+    mist.a = 0.105;
+    let mut mist_light = pal.cloud_lit;
+    mist_light.a = 0.075;
+
+    for i in 0..7 {
+        let seed = i as f32 * 1.73 + 0.4;
+        let x = (seed * 91.7).sin().abs() * w * 0.92;
+        let y = h * (0.515 + (seed * 2.1).sin().abs() * 0.105);
+        let span = w * (0.075 + (seed * 1.3).sin().abs() * 0.075);
+        let thickness = (h * 0.006).max(2.0);
+        draw_ellipse(x, y, span, thickness, 0.0, mist);
+        draw_ellipse(x + span * 0.42, y - thickness * 0.55, span * 0.46, thickness * 0.62, 0.0, mist_light);
+    }
+}
+
 pub fn draw_mountains(w: f32, h: f32, smooth_mx: f32, sun_dir: f32, pal: &Palette) {
     let px_offset = (smooth_mx - 0.5) * 75.0;
     let shadow_tint = lerp_color(pal.sky_top, rgb(22, 34, 62), 0.35);
@@ -176,6 +199,7 @@ pub fn draw_mountains(w: f32, h: f32, smooth_mx: f32, sun_dir: f32, pal: &Palett
         false,
     );
     draw_haze_band(w, h * 0.50, h * 0.20, pal.sky_horizon, 0.32);
+    draw_mountain_wisps(w, h, pal);
 
     draw_mountain_range(
         w,

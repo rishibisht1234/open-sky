@@ -1,1 +1,1 @@
-E:\Projects\AniMations\open-sky\target\release\open_sky.exe: E:\Projects\AniMations\open-sky\src\main.rs
+E:\Projects\AniMations\open-sky\target\release\open_sky.exe: E:\Projects\AniMations\open-sky\src\grass.rs E:\Projects\AniMations\open-sky\src\hud.rs E:\Projects\AniMations\open-sky\src\main.rs E:\Projects\AniMations\open-sky\src\mountains.rs E:\Projects\AniMations\open-sky\src\palette.rs E:\Projects\AniMations\open-sky\src\particles.rs E:\Projects\AniMations\open-sky\src\sky.rs E:\Projects\AniMations\open-sky\src\trees.rs

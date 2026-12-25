@@ -35,6 +35,8 @@ async fn main() {
     let mut birds = sky::create_birds(6);
     let tufts = grass::generate_tufts();
     let mut seeds = particles::create_seeds(26);
+    let mut ambient = particles::create_ambient_particles(1280.0, 760.0, 64);
+    let mut butterflies = particles::create_butterflies(1280.0, 760.0, 7);
     let mut leaves: Vec<trees::Leaf> = Vec::new();
     let mut leaf_spawn_acc: f32 = 0.0;
     let mut prev_breeze_high: bool = false;
@@ -125,6 +127,8 @@ async fn main() {
             particles::spawn_seed_burst(&mut seeds, sx, sy, wind_strength);
         }
         particles::update_and_draw_seeds(&mut seeds, w, h, t, dt, wind_strength, mouse);
+        particles::update_and_draw_ambient(&mut ambient, w, h, t, dt, wind_strength, mouse, &pal);
+        particles::update_and_draw_butterflies(&mut butterflies, w, h, t, dt, wind_strength, &pal);
 
         // 7. Floating pill HUD
         if show_hud {

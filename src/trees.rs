@@ -134,7 +134,30 @@ fn draw_leaf_cluster(
     let bx = cx + sway;
     let by = cy;
 
-    let count = if is_back { 14 } else { 22 };
+    // A soft, irregular foliage mass sits behind the individual leaf forms.
+    // This prevents the canopy from reading as disconnected oval stamps.
+    let mut canopy_shadow = deep_shadow;
+    canopy_shadow.a = if is_back { 0.72 } else { 0.88 };
+    draw_ellipse(
+        bx - rx * 0.035,
+        by + ry * 0.075,
+        rx * 0.94,
+        ry * 0.84,
+        -0.035 + wind * 0.012,
+        canopy_shadow,
+    );
+    let mut canopy_fill = if is_back { shadow_em } else { mid_green };
+    canopy_fill.a = if is_back { 0.62 } else { 0.78 };
+    draw_ellipse(
+        bx + rx * 0.015,
+        by - ry * 0.015,
+        rx * 0.82,
+        ry * 0.70,
+        0.025 + wind * 0.01,
+        canopy_fill,
+    );
+
+    let count = if is_back { 17 } else { 27 };
     for i in 0..count {
         let h1 = hash_u32(seed.wrapping_mul(73856093) ^ (i as u32).wrapping_mul(19349663));
         let h2 = hash_u32(seed.wrapping_mul(83492791) ^ (i as u32).wrapping_mul(2971215073));
@@ -167,6 +190,21 @@ fn draw_leaf_cluster(
         let rh = ry * (0.18 + h1 * 0.20);
         let tilt = (h2 - 0.5) * 0.85 + wind * 0.08;
         draw_ellipse(lx, ly, rw, rh, tilt, col);
+
+        // Small warm flecks on the sun-facing canopy give the foliage a
+        // hand-painted, dappled-light finish without adding heavy geometry.
+        if !is_back && light > 0.64 && h3 > 0.56 && rad > 0.38 {
+            let fleck = lerp_color(warm_lit, rim_gold, ((light - 0.64) / 0.36).clamp(0.0, 1.0));
+            let pulse = 0.88 + 0.12 * (t * 1.7 + h2 * 9.0).sin();
+            draw_ellipse(
+                lx + sun_dir * rw * 0.24,
+                ly - rh * 0.28,
+                (rw * 0.34 * pulse).max(1.0),
+                (rh * 0.22 * pulse).max(0.8),
+                tilt * 0.7,
+                fleck,
+            );
+        }
 
         if !is_back && rad > 0.45 && h3 > 0.38 {
             let flick_a = angle + wind * 0.14 + (t * 2.5 + h1 * 6.0).sin() * 0.08;

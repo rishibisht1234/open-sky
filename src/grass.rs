@@ -11,10 +11,12 @@ pub struct GrassTuft {
 
 pub fn generate_tufts() -> Vec<GrassTuft> {
     let mut tufts: Vec<GrassTuft> = Vec::new();
-    let rows = 32usize;
+    // Keep the distant meadow quiet, but let the foreground build into a
+    // continuous field. The old 72 -> 28 falloff made the nearest grass sparse.
+    let rows = 36usize;
     for r in 0..rows {
         let depth = (r as f32 + 0.5) / rows as f32;
-        let count = lerp(72.0, 28.0, depth) as usize;
+        let count = lerp(34.0, 72.0, depth) as usize;
         for c in 0..count {
             let jitter_x = rand::gen_range(-0.48, 0.48) / count as f32;
             let nx = ((c as f32 + 0.5) / count as f32 + jitter_x).clamp(-0.05, 1.05);
@@ -99,21 +101,29 @@ fn draw_meadow_clump(
     };
     let sway = sway_wave * 2.4 * scale * wind + cursor_push * 8.0 * scale;
 
-    let root = lerp_color(palette.grass_base, palette.plain_bottom, 0.28);
-    let mid = lerp_color(palette.plain_top, palette.grass_base, 0.40);
-    let lit = lerp_color(palette.grass_tip, rgb(204, 226, 124), 0.28);
+    // Slow, low-amplitude light variation keeps the meadow from reading as a flat fill.
+    let dapple = 0.5 + 0.5 * (time * 0.32 + phase * 1.9 + x * 0.0025).sin();
+    let root = lerp_color(
+        lerp_color(palette.grass_base, palette.plain_bottom, 0.34),
+        palette.grass_base,
+        dapple * 0.10,
+    );
+    let mid = lerp_color(palette.plain_top, palette.grass_base, 0.40 + dapple * 0.06);
+    let lit = lerp_color(palette.grass_tip, rgb(214, 231, 145), 0.18 + dapple * 0.12);
 
-    draw_ellipse(x, y - 1.0 * scale, 15.5 * scale, 4.8 * scale, 0.0, root);
-    draw_ellipse(x - 1.0 * scale, y - 2.2 * scale, 12.0 * scale, 3.4 * scale, 0.0, mid);
+    // Low, soft ground shadow instead of a conspicuous oval under every tuft.
+    draw_ellipse(x + 1.5 * scale, y - 0.5 * scale, 12.5 * scale, 2.8 * scale, 0.0, root);
+    draw_ellipse(x - 1.0 * scale, y - 1.5 * scale, 9.0 * scale, 2.1 * scale, 0.0, mid);
 
-    let blade_count = 7;
+    let blade_count = 8;
     for i in 0..blade_count {
         let f = i as f32 / (blade_count - 1) as f32;
-        let offset = (f - 0.5) * 16.0 * scale;
+        let offset = (f - 0.5) * 18.0 * scale;
         let h_jitter = (phase * 3.7 + i as f32 * 2.13).sin() * 0.5 + 0.5;
-        let height = (8.0 + h_jitter * 15.0 + depth * 25.0) * scale;
-        let width = (1.6 + h_jitter * 1.4) * scale;
-        let lean = ((f - 0.5) * 15.0 + sway) * scale;
+        // A few tall blades break the repeated rounded-tuft silhouette.
+        let height = (7.0 + h_jitter * 19.0 + depth * 28.0) * scale;
+        let width = (1.35 + h_jitter * 1.55) * scale;
+        let lean = ((f - 0.5) * 18.0 + sway) * scale;
         let blade_color = if i % 3 == 0 { root } else { mid };
         let blade_highlight = if i % 2 == 0 {
             lit
@@ -182,21 +192,30 @@ pub fn draw_meadow_tufts(
 }
 
 pub fn draw_foreground_edge_grass(w: f32, h: f32, t: f32, wind_strength: f32, pal: &Palette) {
-    let edge_count = 64;
+    let edge_count = 112;
     for i in 0..edge_count {
-        let x = i as f32 / (edge_count - 1) as f32 * w;
+        let f = i as f32 / (edge_count - 1) as f32;
         let phase = i as f32 * 1.73;
-        let base_y = h + 8.0;
-        let height = 20.0 + (phase.sin() * 0.5 + 0.5) * 34.0;
-        let lean = (t * 1.4 + phase).sin() * 9.0 * wind_strength;
-        draw_grass_blade(
-            x,
-            base_y,
-            height,
-            4.0,
-            lean,
-            lerp_color(pal.grass_base, pal.plain_bottom, 0.25),
-            lerp_color(pal.grass_tip, pal.grass_base, 0.35),
-        );
+        let x = f * w + (phase.sin() * 4.0);
+        let base_y = h + 10.0;
+        let height = 22.0 + (phase.sin() * 0.5 + 0.5) * 42.0;
+        let lean = (t * 1.4 + phase).sin() * 11.0 * wind_strength;
+        let shade = lerp_color(pal.grass_base, pal.plain_bottom, 0.30);
+        let tip = lerp_color(pal.grass_tip, pal.grass_base, 0.38);
+        draw_grass_blade(x, base_y, height, 3.0 + (phase.cos() + 1.0), lean, shade, tip);
+
+        // A second, shorter blade beside alternating silhouettes gives the
+        // bottom edge depth without introducing another sprite/asset system.
+        if i % 2 == 0 {
+            draw_grass_blade(
+                x + 3.5,
+                base_y + 1.0,
+                height * 0.66,
+                2.2,
+                lean * 0.72 - 3.0,
+                shade,
+                lerp_color(tip, pal.plain_bottom, 0.22),
+            );
+        }
     }
 }
