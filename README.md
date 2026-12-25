@@ -9,6 +9,9 @@ A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with *
 - **Expansive Meadow, Grass & Flora:** Chunked `340 × 340` wind-swaying 3D curved grass field (distance + frustum culled) with a lush central carpet, 180 pastel wildflower drifts with cupped 3D blossoms, and 28 mossy river-stone clusters.
 - **Hero Tree & Valley Groves:** Iconic left-vista hero tree landmark with curved trunk, flared roots, sweeping boughs, and rounded wind-breathing Ghibli foliage clusters — plus ~68 distant grove trees and 26 grounded hedgerow shrubs across all 360° with soft alpha-blended contact shadows.
 - **Drifting Clouds, Flocks & Living Particles:** 22 velvety multi-puff 3D cumulus clouds, 20 soaring gull-wing birds across 4 flocks, 120 ambient pollen motes that turn into softly breathing emerald-gold fireflies after dusk, 52 wispy dandelion seeds, 28 valley-following pastel butterflies with hinged flapping wings, tumbling leaves, floating petals, and expanding 3D air-ripple rings.
+- **Living Countryside Village:** Cozy cream-and-timber Ghibli cottage with terracotta tiled roof, porch, mailbox, split-rail fence, glowing dusk/night windows, and chimney smoke; enlarged natural pond with Fresnel sky/moon reflections, underwater caustics, concentric ripples, wooden pier with glowing lantern, lily pads, lotus blossoms, cattails, koi, and dusk fireflies; winding stepping-stone paths and a lakeside wooden bench.
+- **3 Articulated 3D Characters:** **J** (burgundy gold-embroidered salwar kameez & swaying draped dupatta) and **R** (brown zip-up hoodie, black tee, indigo jeans & messy hair) stroll together as a couple along the pond & garden path, while **M** (olive utility vest with pockets & orange badge, glasses, wristwatch & silver kara) relaxes near the wooden bench and cottage. All three have smooth GPU-transformed breathing, head turns, blinking eyes, arm/leg swing, and frosted-glass `[E]` dialogue.
+- **Countryside Animals:** A golden-brown pet dog wearing a red collar & gold tag trots loyally alongside **M**; a white Pekin duck and green-headed mallard glide around the pond leaving soft wake lines; three fluffy yellow chicks hop and peck along the shoreline; and three spotted cows graze peacefully across the open valley meadows.
 - **Shared Frosted-Glass HUD:** Preserved 2D overlay rendered after `set_default_camera()` with smooth sliding preset indicator, draggable sky-time scrubber, **Calm / Breeze / Gust** wind cycle, auto-fading hint, and pure Zen mode.
 
 ## Controls
@@ -20,6 +23,7 @@ A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with *
 | **`W` / `A` / `S` / `D`** *(or arrows)* | Walk forward, left, backward, right |
 | **`Space` / `Ctrl`** | Smooth free-flight upward / downward (rests at natural walking height on terrain) |
 | **`Shift`** | Sprint / faster flight |
+| **`E`** | Talk to nearby characters (**J**, **R**, **M**) / advance dialogue (`Esc` closes) |
 | **`F`** *(or click while cursor is locked)* | Release a 3D burst of wispy dandelion seeds, pastel petals & an air-ripple ring |
 | **Scroll wheel / Drag sky bar** | Smoothly scrub time of day (**Dawn -> Noon -> Golden Hour -> Night**) |
 | **`1` / `2` / `3` / `4`** *(or HUD pills)* | Glide smoothly between **Dawn**, **Noon**, **Golden Hour**, and **Night** |
@@ -59,6 +63,13 @@ src/
   mountains3d.rs   # 3 concentric 360° ridged alpine mountain rings with snow & mist
   sky3d.rs         # 22 puffy 3D clouds, twinkling star sphere, shooting stars, 20 birds
   particles3d.rs   # World-space seeds, pollen/fireflies, butterflies, leaves, petals, rings
+  house3d.rs       # Cozy cream-and-timber cottage, tiled roof, glowing windows, chimney smoke
+  pond3d.rs        # Natural reflective pond, caustics, ripples, pier, koi, reeds, lotus
+  village3d.rs     # Winding stepping-stone paths, wooden bench, garden beds
+  character_animation.rs # Idle/walk/talk animation states, blinking, waypoint agents
+  characters3d.rs  # Articulated GPU-transformed 3D characters (J, R, M)
+  interaction.rs   # Frosted-glass [E] interaction prompt & dialogue panel
+  animals3d.rs     # Pet dog with M, swimming pond ducks, shoreline chicks & grazing cattle
 
   sky.rs           # Original 2D sky (fallback)
   mountains.rs     # Original 2D mountains (fallback)

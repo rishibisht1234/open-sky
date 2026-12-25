@@ -1,7 +1,9 @@
 use macroquad::miniquad::CullFace;
 use macroquad::prelude::*;
 
+use crate::animals3d::Animals3D;
 use crate::camera3d::FirstPersonCamera;
+use crate::characters3d::Characters3D;
 use crate::foliage3d::Foliage3D;
 use crate::mountains3d::Mountains3D;
 use crate::palette::Palette;
@@ -118,6 +120,8 @@ pub struct World3D {
     trees: Trees3D,
     foliage: Foliage3D,
     village: Village3D,
+    characters: Characters3D,
+    animals: Animals3D,
     particles: Particles3D,
 }
 
@@ -473,13 +477,30 @@ impl World3D {
             trees: Trees3D::new(),
             foliage: Foliage3D::new(),
             village: Village3D::new(),
+            characters: Characters3D::new(),
+            animals: Animals3D::new(),
             particles: Particles3D::new(),
         }
     }
 
-    pub fn update(&mut self, cam: &FirstPersonCamera, dt: f32, t: f32, wind_strength: f32, pal: &Palette) {
+    pub fn character_positions(&self) -> [Vec3; 3] {
+        self.characters.world_positions()
+    }
+
+    pub fn update(
+        &mut self,
+        cam: &FirstPersonCamera,
+        dt: f32,
+        t: f32,
+        wind_strength: f32,
+        talking_idx: Option<usize>,
+        pal: &Palette,
+    ) {
         self.sky3d.update(dt, t, wind_strength, pal);
         self.village.update(dt, t, wind_strength);
+        self.characters.update(dt, t, wind_strength, cam.position, talking_idx);
+        let m_pos = self.characters.world_positions()[2];
+        self.animals.update(dt, t, m_pos);
         self.particles.update(cam, dt, t, wind_strength);
     }
 
@@ -579,6 +600,12 @@ impl World3D {
 
         // 5. Phase A countryside village: winding paths, bench, cozy cottage, pond & dusk fireflies.
         self.village.draw(cam, sun_dir, t, wind_strength, pal);
+
+        // 5b. Phase B/C articulated 3D countryside characters (J & R, M).
+        self.characters.draw(cam, sun_dir, pal);
+
+        // 5c. Countryside animals: M's pet dog, pond ducks, shoreline chicks & grazing cattle.
+        self.animals.draw(cam, sun_dir, t, pal);
 
         // 6. Stage 5 world-space dandelion seeds, pollen/fireflies, butterflies, leaves, petals & air ripples.
         self.particles.draw(cam, t, pal);

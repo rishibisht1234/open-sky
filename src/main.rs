@@ -1,8 +1,12 @@
+mod animals3d;
 mod camera3d;
+mod character_animation;
+mod characters3d;
 mod foliage3d;
 mod grass;
 mod house3d;
 mod hud;
+mod interaction;
 mod mountains;
 mod mountains3d;
 mod palette;
@@ -40,6 +44,7 @@ async fn main() {
     let mut show_hud: bool = true;
     let mut mode_3d: bool = true;
     let mut hud_state = hud::HudState::default();
+    let mut dialogue = interaction::DialogueState::default();
 
     let start_xz = vec2(0.0, 22.0);
     let mut cam3d = camera3d::FirstPersonCamera::new(start_xz, world3d::terrain_height(start_xz.x, start_xz.y));
@@ -139,25 +144,30 @@ async fn main() {
 
         if mode_3d {
             let was_grabbed = cam3d.cursor_grabbed;
-            // Update free-look camera (Esc releases cursor; clicking sky captures).
+            let char_positions = world.character_positions();
+            if dialogue.update(&cam3d, &characters3d::CHARACTER_INFOS, &char_positions) {
+                cam3d.release_cursor();
+            }
+
+            // Update free-look camera (Esc releases cursor; clicking sky captures when not in dialogue).
             cam3d.update(
                 dt,
                 world3d::terrain_height,
                 world3d::WORLD_MAX_RADIUS,
-                over_hud,
-                hud_state.dragging_scrubber,
+                over_hud || dialogue.is_open(),
+                hud_state.dragging_scrubber || dialogue.is_open(),
             );
 
             // Press F (or click while cursor is already locked) to release a 3D seed/petal burst!
-            if is_key_pressed(KeyCode::F) || (was_grabbed && clicked) {
+            if !dialogue.is_open() && (is_key_pressed(KeyCode::F) || (was_grabbed && clicked)) {
                 world.spawn_burst(&cam3d, wind_strength);
                 hud_state.interacted = true;
             }
 
-            // Update animated 3D sky & living particle systems.
-            world.update(&cam3d, dt, t, wind_strength, &pal);
+            // Update animated 3D sky, village, characters & living particle systems.
+            world.update(&cam3d, dt, t, wind_strength, dialogue.active_char, &pal);
 
-            // Render 3D sky dome, stars, clouds, mountains, meadow, trees, grass, flowers & particles.
+            // Render 3D sky dome, stars, clouds, mountains, meadow, trees, grass, village, characters & particles.
             world.draw(&cam3d, time_of_day, t, wind_strength, &pal);
 
             // Restore default 2D screen-space camera for glaze + existing frosted-glass HUD.
@@ -169,12 +179,24 @@ async fn main() {
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.98, 0.80, 0.54, warm_grade));
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.28, 0.44, 0.74, cool_grade));
 
+            // Proximity interaction prompt or frosted-glass dialogue card.
+            if show_hud || dialogue.is_open() {
+                dialogue.draw(
+                    w,
+                    h,
+                    &characters3d::CHARACTER_INFOS,
+                    mouse,
+                    clicked && !cam3d.cursor_grabbed,
+                    &pal,
+                );
+            }
+
             // Subtle non-intrusive mode status pill in top-left.
             if show_hud {
                 let status = if cam3d.cursor_grabbed {
-                    "3D Free-Look  |  WASD Move  |  Click/F Seeds  |  Space/Ctrl Height  |  Shift Sprint  |  Esc Mouse  |  V 2D"
+                    "3D Free-Look  |  WASD Move  |  E Talk  |  Click/F Seeds  |  Space/Ctrl Height  |  Esc Mouse  |  V 2D"
                 } else {
-                    "3D View  |  Click sky or drag to look  |  WASD Move  |  F Seeds  |  V 2D"
+                    "3D View  |  Click sky or drag to look  |  WASD Move  |  E Talk  |  F Seeds  |  V 2D"
                 };
                 let dims = measure_text(status, None, 13, 1.0);
                 let px = 16.0;
