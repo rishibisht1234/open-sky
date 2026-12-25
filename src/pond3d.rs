@@ -195,6 +195,7 @@ void main() {
     float r = length(d);
     if (r > 1.0) discard;
     float a = pow(1.0 - r, 2.2) * v_color.a;
+    if (a < 0.02) discard;
     gl_FragColor = vec4(v_color.rgb, clamp(a, 0.0, 1.0));
 }
 "#;
@@ -430,7 +431,9 @@ impl Pond3D {
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
-                    depth_write: false,
+                    // miniquad 0.4.11 disables GL_DEPTH_TEST completely when depth_write is false!
+                    // Keep depth_write: true so terrain, trees, pier, bench & rocks properly occlude water.
+                    depth_write: true,
                     depth_test: Comparison::LessOrEqual,
                     cull_face: CullFace::Nothing,
                     color_blend: Some(BlendState::new(
@@ -503,7 +506,9 @@ impl Pond3D {
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
-                    depth_write: false,
+                    // Keep depth_write: true due to miniquad 0.4.11 disabling GL_DEPTH_TEST otherwise;
+                    // fragment alpha discard trims transparent margins cleanly.
+                    depth_write: true,
                     depth_test: Comparison::LessOrEqual,
                     cull_face: CullFace::Nothing,
                     color_blend: Some(BlendState::new(
