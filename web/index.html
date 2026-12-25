@@ -11,13 +11,25 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #2a84da;
+      background: #0a122a;
       display: block;
     }
   </style>
 </head>
 <body>
   <canvas id="glcanvas" tabindex="1"></canvas>
+  <script>
+    // Force opaque WebGL backbuffer so Macroquad's alpha-blended shapes
+    // (moon halo, mountain mist, HUD capsule) match native desktop rendering
+    // instead of letting the page background bleed through.
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+      if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") {
+        attrs = Object.assign({}, attrs, { alpha: false });
+      }
+      return origGetContext.call(this, type, attrs);
+    };
+  </script>
   <script src="https://not-fl3.github.io/miniquad-samples/mq_js_bundle.js"></script>
   <script>
     load("open_sky.wasm");
