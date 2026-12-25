@@ -1,0 +1,14 @@
+[package]
+name = "open_sky"
+version = "0.1.0"
+edition = "2021"
+description = "Open Sky — Clean Ghibli-inspired interactive alpine mountains, plains, and living wind in Rust + Macroquad"
+
+[dependencies]
+macroquad = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
