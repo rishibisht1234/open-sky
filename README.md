@@ -16,8 +16,9 @@ python -m http.server 8080
 Then open `http://localhost:8080`.
 
 ## Controls
-- **Mouse move:** Parallax depth shift, gently parts grass blades, nudges clouds, and swirls dandelion seeds
-- **Click / Space:** Release a burst of floating dandelion seeds
-- **1 / 2 / 3 / 4** (or bottom pills / **Left & Right** arrows): Transition sky between Dawn, Noon, Golden Hour, and Night
-- **B:** Toggle stronger mountain breeze
-- **H:** Hide/show the floating pill UI for pure zen mode
+- **Mouse move:** Soft parallax shift across sky, clouds, and mountains; gently parts meadow grass, sways wildflowers, rustles the hero tree canopy, nudges clouds, and swirls dandelion seeds & butterflies
+- **Click / Space:** Context-aware soft ripple — bursts dandelion seeds in the sky, puffs clouds, shakes loose fluttering leaves from the tree canopy, sends a wave ripple with pastel petals across the meadow, or summons a shooting star at night
+- **Scroll wheel / Sky bar drag:** Smoothly scrub time of day from Dawn → Noon → Golden Hour → Night
+- **1 / 2 / 3 / 4** (or glass pills / **Left & Right** arrows): Glide smoothly between Dawn, Noon, Golden Hour, and Night
+- **B** (or Wind pill): Cycle **Calm → Breeze → Gust**
+- **H** (or **Zen** pill): Hide/show the frosted-glass HUD for pure zen mode
