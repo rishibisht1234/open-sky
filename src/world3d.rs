@@ -8,17 +8,37 @@ use crate::palette::Palette;
 use crate::particles3d::Particles3D;
 use crate::sky3d::Sky3D;
 use crate::trees3d::Trees3D;
+use crate::village3d::Village3D;
 
 pub const TERRAIN_SIZE: f32 = 540.0;
 pub const WORLD_MAX_RADIUS: f32 = 195.0;
+pub const POND_CENTER: (f32, f32) = (-3.2, -3.2);
+pub const HOUSE_CENTER: (f32, f32) = (20.0, -16.0);
+pub const HOUSE_YAW: f32 = -0.92; // Classic 3/4 view facing south-west toward pond & spawn path
+pub const POND_WATER_Y: f32 = 1.88;
 // Keep every Mesh comfortably below macroquad's default per-drawcall cap
 // (max_vertices = 10_000, max_indices = 5_000) so nothing ever gets clamped.
 const CHUNKS_PER_SIDE: usize = 8;
 const QUADS_PER_CHUNK: usize = 20;
 
-/// Smooth deterministic rolling meadow heightfield (Y-up).
-/// Gently undulating near the center and rising softly into distant valley slopes.
-pub fn terrain_height(x: f32, z: f32) -> f32 {
+/// Irregular organic pond shoreline radius around `POND_CENTER`.
+pub fn pond_radius_at(angle: f32) -> f32 {
+    8.2 + (angle * 2.0 + 0.55).sin() * 1.45
+        + (angle * 3.0 - 0.75).cos() * 0.90
+        + (angle * 5.0 + 1.15).sin() * 0.36
+}
+
+/// Signed distance into the pond (< 0 means inside the water basin).
+pub fn pond_signed_dist(x: f32, z: f32) -> f32 {
+    let dx = x - POND_CENTER.0;
+    let dz = z - POND_CENTER.1;
+    let r = (dx * dx + dz * dz).sqrt();
+    let ang = dz.atan2(dx);
+    r - pond_radius_at(ang)
+}
+
+/// Base uncarved rolling meadow heightfield (Y-up).
+fn base_meadow_height(x: f32, z: f32) -> f32 {
     let swell_a = (x * 0.020 + 0.4).sin() * (z * 0.017 - 0.3).cos() * 2.8;
     let swell_b = ((x * 0.039 - z * 0.029) + 1.1).sin() * 1.25;
     let swell_c = (x * 0.082 + 0.7).cos() * (z * 0.076 + 1.4).sin() * 0.38;
@@ -29,11 +49,54 @@ pub fn terrain_height(x: f32, z: f32) -> f32 {
     let rim_ridge = 0.65 + 0.35 * ((z.atan2(x) * 3.0 + 0.8).sin() * 0.5 + 0.5);
     let basin_lift = rim_smooth * 22.0 * rim_ridge;
 
-    // Gentle inviting meadow rise straight ahead (-Z) for pleasing initial framing.
     let north_hill = ((-z - 22.0) * 0.016).clamp(0.0, 1.0);
     let north_lift = north_hill * north_hill * 3.6 * (1.0 - ((x * 0.012).abs()).clamp(0.0, 1.0) * 0.45);
 
     swell_a + swell_b + swell_c + basin_lift + north_lift
+}
+
+/// Gentle elevated terrace level where the cozy cottage rests.
+pub fn house_pad_y() -> f32 {
+    base_meadow_height(HOUSE_CENTER.0, HOUSE_CENTER.1) + 0.85
+}
+
+/// Smooth deterministic rolling meadow heightfield (Y-up), including the carved
+/// pond basin and gently leveled cottage terrace.
+pub fn terrain_height(x: f32, z: f32) -> f32 {
+    let mut y = base_meadow_height(x, z);
+
+    // Gently terrace the cottage rise so walls, porch steps & garden sit firmly grounded.
+    let hdx = x - HOUSE_CENTER.0;
+    let hdz = z - HOUSE_CENTER.1;
+    let h_dist = (hdx * hdx + hdz * hdz).sqrt();
+    if h_dist < 14.5 {
+        let t = ((h_dist - 6.8) / 7.7).clamp(0.0, 1.0);
+        let blend = 1.0 - t * t * (3.0 - 2.0 * t);
+        let pad = house_pad_y();
+        y = y + (pad - y) * blend;
+    }
+
+    // Gently carve the natural pond basin & soft sloping bank (padded slightly
+    // wider than the water edge so coarse terrain quads always tuck cleanly outside).
+    let sd = pond_signed_dist(x, z);
+    if sd < 5.5 {
+        if sd < 0.8 {
+            let inner = ((0.8 - sd) / 6.0).clamp(0.0, 1.0);
+            let depth = 0.45 + inner * inner * 1.15;
+            let bed_y = POND_WATER_Y - depth;
+            let edge_blend = ((0.8 - sd) / 2.2).clamp(0.0, 1.0);
+            let s = edge_blend * edge_blend * (3.0 - 2.0 * edge_blend);
+            let bank_y = POND_WATER_Y + 0.16;
+            y = bank_y + (bed_y - bank_y) * s;
+        } else {
+            let bank_t = ((sd - 0.8) / 4.7).clamp(0.0, 1.0);
+            let s = bank_t * bank_t * (3.0 - 2.0 * bank_t);
+            let shore_y = POND_WATER_Y + 0.16;
+            y = shore_y + (y - shore_y) * s;
+        }
+    }
+
+    y
 }
 
 pub fn terrain_normal(x: f32, z: f32) -> Vec3 {
@@ -54,6 +117,7 @@ pub struct World3D {
     mountains: Mountains3D,
     trees: Trees3D,
     foliage: Foliage3D,
+    village: Village3D,
     particles: Particles3D,
 }
 
@@ -215,6 +279,14 @@ void main() {
     float detail_fade = 1.0 - smoothstep(18.0, 95.0, dist);
     float fine_grain = sin(wp.x * 1.35 + sin(wp.y * 0.9)) * sin(wp.y * 1.45) * 0.5 + 0.5;
     lit = mix(lit, u_grass_tip.rgb, fine_grain * 0.045 * detail_fade);
+
+    // Soft warm pebble/sand transition right inside & around the carved pond shoreline.
+    float shore = 1.0 - smoothstep(1.82, 2.38, v_world_pos.y);
+    if (shore > 0.01 && length(wp - vec2(-3.2, -3.2)) < 14.5) {
+        vec3 pebble = mix(vec3(0.56, 0.54, 0.44), vec3(0.28, 0.34, 0.34), smoothstep(1.68, 0.72, v_world_pos.y));
+        pebble = mix(pebble, u_shadow_tint.rgb, 0.14 * (1.0 - u_daylight));
+        lit = mix(lit, pebble, shore * 0.90);
+    }
 
     // Soft atmospheric horizon fog melting distant terrain gently into the sky.
     float fog = smoothstep(90.0, 275.0, dist);
@@ -400,12 +472,14 @@ impl World3D {
             mountains: Mountains3D::new(),
             trees: Trees3D::new(),
             foliage: Foliage3D::new(),
+            village: Village3D::new(),
             particles: Particles3D::new(),
         }
     }
 
     pub fn update(&mut self, cam: &FirstPersonCamera, dt: f32, t: f32, wind_strength: f32, pal: &Palette) {
         self.sky3d.update(dt, t, wind_strength, pal);
+        self.village.update(dt, t, wind_strength);
         self.particles.update(cam, dt, t, wind_strength);
     }
 
@@ -503,7 +577,10 @@ impl World3D {
         // 4. Stage 2 batched 3D grass blades, pastel wildflowers & soft mossy stones.
         self.foliage.draw(cam, sun_dir, t, wind_strength, pal);
 
-        // 5. Stage 5 world-space dandelion seeds, pollen/fireflies, butterflies, leaves, petals & air ripples.
+        // 5. Phase A countryside village: winding paths, bench, cozy cottage, pond & dusk fireflies.
+        self.village.draw(cam, sun_dir, t, wind_strength, pal);
+
+        // 6. Stage 5 world-space dandelion seeds, pollen/fireflies, butterflies, leaves, petals & air ripples.
         self.particles.draw(cam, t, pal);
     }
 }

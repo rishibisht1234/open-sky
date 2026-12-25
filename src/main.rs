@@ -1,16 +1,19 @@
 mod camera3d;
 mod foliage3d;
 mod grass;
+mod house3d;
 mod hud;
 mod mountains;
 mod mountains3d;
 mod palette;
 mod particles;
 mod particles3d;
+mod pond3d;
 mod sky;
 mod sky3d;
 mod trees;
 mod trees3d;
+mod village3d;
 mod world3d;
 
 use macroquad::prelude::*;

@@ -3,6 +3,7 @@ use macroquad::prelude::*;
 
 use crate::camera3d::FirstPersonCamera;
 use crate::palette::{hash_u32, lerp, rgb, Palette};
+use crate::village3d::is_clear_for_grass;
 use crate::world3d::{terrain_height, terrain_normal};
 
 const GRASS_GRID: usize = 16;
@@ -293,6 +294,9 @@ fn build_grass_chunks() -> Vec<GrassChunk> {
 
             let tx = ox + rx * size;
             let tz = oz + rz * size;
+            if !is_clear_for_grass(tx, tz) {
+                continue;
+            }
             let ty = terrain_height(tx, tz);
 
             let radial = (tx * tx + tz * tz).sqrt();
@@ -468,6 +472,9 @@ fn build_flower_batches() -> Vec<Mesh> {
             let fr = hash_u32(sf ^ 4).sqrt() * 3.8;
             let x = dx + fa.cos() * fr;
             let z = dz + fa.sin() * fr;
+            if !is_clear_for_grass(x, z) {
+                continue;
+            }
             let h = lerp(0.56, 1.02, hash_u32(sf ^ 5));
             let r = lerp(0.17, 0.28, hash_u32(sf ^ 6));
             let col = if hash_u32(sf ^ 7) > 0.25 {
@@ -588,6 +595,9 @@ fn build_rock_batches() -> Vec<Mesh> {
             let oz = (hash_u32(sd ^ 2) - 0.5) * 1.2 * size;
             let rx = cx + ox;
             let rz = cz + oz;
+            if !is_clear_for_grass(rx, rz) {
+                continue;
+            }
             let ry = terrain_height(rx, rz);
             let sc = vec3(
                 lerp(0.75, 1.35, hash_u32(sd ^ 3)) * size,
