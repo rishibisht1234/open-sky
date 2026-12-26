@@ -1,0 +1,5 @@
+# quad-snd 0.2.8 (Macroquad 0.4's audio backend) declares bare `extern "C"` WebAudio
+# imports (audio_init, audio_play_buffer, etc.) that are supplied at runtime by
+# mq_js_bundle.js. Allow them as undefined symbols when linking wasm32-unknown-unknown.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]
