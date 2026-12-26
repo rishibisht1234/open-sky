@@ -45,6 +45,7 @@ uniform float u_daylight;
 uniform float u_moon_alpha;
 uniform float u_time_f;
 uniform float u_wind_f;
+uniform vec4 u_blast_ripple;
 
 void main() {
     vec3 wp = v_world_pos;
@@ -63,6 +64,18 @@ void main() {
     float ring_b = sin(d_ring_b * 4.6 - u_time_f * 2.0 + 2.1) * exp(-d_ring_b * 0.26) * 0.036;
     rx += ring_a + ring_b;
     rz += (ring_a - ring_b) * 0.7;
+
+    // Expanding concentric ripples from nearby explosions/impacts!
+    if (u_blast_ripple.w > 0.01) {
+        vec2 b_vec = wp.xz - u_blast_ripple.xy;
+        float b_d = length(b_vec);
+        float front = u_blast_ripple.z * 7.8;
+        float ring_env = exp(-pow((b_d - front) * 0.55, 2.0)) * exp(-u_blast_ripple.z * 0.65);
+        float b_wave = sin((b_d - front) * 5.2) * ring_env * u_blast_ripple.w * 0.26;
+        vec2 b_dir = b_d > 0.01 ? (b_vec / b_d) : vec2(1.0, 0.0);
+        rx += b_dir.x * b_wave;
+        rz += b_dir.y * b_wave;
+    }
 
     vec3 n = normalize(vec3(rx, 1.0, rz));
 
@@ -420,6 +433,7 @@ pub struct Pond3D {
     koi: Vec<KoiFish>,
     glow_verts: Vec<Vertex>,
     glow_inds: Vec<u16>,
+    blast_ripple: Vec4, // (x, z, age, strength)
 }
 
 impl Pond3D {
@@ -457,6 +471,7 @@ impl Pond3D {
                     UniformDesc::new("u_moon_alpha", UniformType::Float1),
                     UniformDesc::new("u_time_f", UniformType::Float1),
                     UniformDesc::new("u_wind_f", UniformType::Float1),
+                    UniformDesc::new("u_blast_ripple", UniformType::Float4),
                 ],
                 ..Default::default()
             },
@@ -683,6 +698,20 @@ impl Pond3D {
             koi,
             glow_verts: Vec::with_capacity(200),
             glow_inds: Vec::with_capacity(300),
+            blast_ripple: Vec4::ZERO,
+        }
+    }
+
+    pub fn trigger_ripple(&mut self, pos: Vec3, strength: f32) {
+        self.blast_ripple = vec4(pos.x, pos.z, 0.0, strength.clamp(0.0, 1.4));
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        if self.blast_ripple.w > 0.001 {
+            self.blast_ripple.z += dt;
+            if self.blast_ripple.z > 3.6 {
+                self.blast_ripple = Vec4::ZERO;
+            }
         }
     }
 
@@ -735,6 +764,7 @@ impl Pond3D {
             mat.set_uniform("u_moon_alpha", pal.moon_alpha);
             mat.set_uniform("u_time_f", t);
             mat.set_uniform("u_wind_f", wind);
+            mat.set_uniform("u_blast_ripple", self.blast_ripple);
             gl_use_material(mat);
             draw_mesh(&self.water_mesh);
             gl_use_default_material();

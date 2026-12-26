@@ -356,6 +356,88 @@ impl Particles3D {
         }
     }
 
+    /// Distance-scaled shockwave pushing nearby leaves, seeds, petals, butterflies & motes outward.
+    pub fn apply_blast_impulse(&mut self, center: Vec3, radius: f32, strength: f32) {
+        let r = (radius * 2.4).max(4.0);
+        let r_sq = r * r;
+        let force = 5.0 + 11.0 * strength.clamp(0.1, 1.4);
+
+        for m in &mut self.motes {
+            let d = m.pos - center;
+            let ds = d.length_squared();
+            if ds < r_sq && ds > 0.001 {
+                let dist = ds.sqrt();
+                let k = 1.0 - dist / r;
+                m.vel += (d / dist) * (force * k * 0.65) + vec3(0.0, force * k * 0.35, 0.0);
+            }
+        }
+        for s in &mut self.seeds {
+            let d = s.pos - center;
+            let ds = d.length_squared();
+            if ds < r_sq && ds > 0.001 {
+                let dist = ds.sqrt();
+                let k = 1.0 - dist / r;
+                s.vel += (d / dist) * (force * k * 0.85) + vec3(0.0, force * k * 0.55, 0.0);
+            }
+        }
+        for bf in &mut self.butterflies {
+            let d = bf.pos - center;
+            let ds = d.length_squared();
+            if ds < r_sq && ds > 0.001 {
+                let dist = ds.sqrt();
+                let k = 1.0 - dist / r;
+                bf.push_vel += (d / dist) * (force * k * 0.9) + vec3(0.0, force * k * 0.6, 0.0);
+            }
+        }
+        for lf in &mut self.leaves {
+            let d = lf.pos - center;
+            let ds = d.length_squared();
+            if ds < r_sq && ds > 0.001 {
+                let dist = ds.sqrt();
+                let k = 1.0 - dist / r;
+                lf.vel += (d / dist) * (force * k) + vec3(0.0, force * k * 0.65, 0.0);
+                lf.vrot += (k * 6.0) * if lf.phase > 3.14 { 1.0 } else { -1.0 };
+            }
+        }
+        for p in &mut self.petals {
+            let d = p.pos - center;
+            let ds = d.length_squared();
+            if ds < r_sq && ds > 0.001 {
+                let dist = ds.sqrt();
+                let k = 1.0 - dist / r;
+                p.vel += (d / dist) * (force * k * 1.1) + vec3(0.0, force * k * 0.72, 0.0);
+            }
+        }
+
+        // Kick up a subtle scatter of tiny lifted meadow leaves right around grassy blasts (skip open water!).
+        let lift_n = (2.0 + strength * 4.0) as usize;
+        for _ in 0..lift_n {
+            let a = rand::gen_range(0.0, std::f32::consts::TAU);
+            let dist = rand::gen_range(0.5, (radius * 0.78).max(1.4));
+            let px = center.x + a.cos() * dist;
+            let pz = center.z + a.sin() * dist;
+            if crate::world3d::pond_signed_dist(px, pz) < 0.25 {
+                continue;
+            }
+            let py = terrain_height(px, pz) + rand::gen_range(0.18, 0.72);
+            let spd = rand::gen_range(2.6, 5.4 + strength * 3.2);
+            self.leaves.push(Leaf3D {
+                pos: vec3(px, py, pz),
+                vel: vec3(a.cos() * spd, rand::gen_range(2.2, 4.4), a.sin() * spd),
+                rot: rand::gen_range(0.0, std::f32::consts::TAU),
+                vrot: rand::gen_range(-8.0, 8.0),
+                phase: rand::gen_range(0.0, std::f32::consts::TAU),
+                size: rand::gen_range(0.065, 0.11),
+                tint: rand::gen_range(0.0, 1.0),
+                life: 1.0,
+                fade_in: 1.0,
+            });
+        }
+        if self.leaves.len() > 160 {
+            self.leaves.drain(0..(self.leaves.len() - 160));
+        }
+    }
+
     pub fn update(&mut self, cam: &FirstPersonCamera, dt: f32, t: f32, wind_strength: f32) {
         let breeze_high = wind_strength > 1.5;
         if breeze_high && !self.prev_breeze_high {

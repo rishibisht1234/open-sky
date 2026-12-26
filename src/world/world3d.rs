@@ -500,6 +500,7 @@ impl World3D {
         pal: &Palette,
     ) {
         self.sky3d.update(dt, t, wind_strength, pal);
+        self.foliage.update(dt);
         self.village.update(dt, t, wind_strength);
         self.characters.update(dt, t, wind_strength, cam.position, talking_idx);
         let m_pos = self.characters.world_positions()[2];
@@ -510,6 +511,20 @@ impl World3D {
 
     pub fn spawn_burst(&mut self, cam: &FirstPersonCamera, wind_strength: f32) {
         self.particles.spawn_burst(cam, wind_strength);
+    }
+
+    /// Triggers subtle distance-scaled environmental reactions across grass, particles & pond.
+    pub fn trigger_blast_reaction(&mut self, pos: Vec3, radius: f32, power: f32) {
+        let strength = (power.clamp(0.15, 1.0) * 1.1).clamp(0.15, 1.35);
+        self.particles.apply_blast_impulse(pos, radius, strength);
+        self.foliage.trigger_blast_wave(pos, strength);
+        let pdx = pos.x - POND_CENTER.0;
+        let pdz = pos.z - POND_CENTER.1;
+        let pond_dist = (pdx * pdx + pdz * pdz).sqrt();
+        if pond_dist < 24.0 {
+            let ripple_k = (1.0 - pond_dist / 24.0).clamp(0.2, 1.0) * strength;
+            self.village.trigger_pond_ripple(pos, ripple_k);
+        }
     }
 
     /// Computes a graceful 3D sun/moon direction arc sweeping across the north horizon.
@@ -527,6 +542,7 @@ impl World3D {
         time_of_day: f32,
         t: f32,
         wind_strength: f32,
+        hide_player_arms: bool,
         pal: &Palette,
     ) {
         let sun_dir = Self::sun_direction_3d(time_of_day);
@@ -611,8 +627,8 @@ impl World3D {
         // 5c. Countryside animals: M's pet dog, pond ducks, shoreline chicks & grazing cattle.
         self.animals.draw(cam, sun_dir, t, pal);
 
-        // 5d. Immersive first-person player body (camera-relative arms, hands, torso, legs & boots).
-        self.player_body.draw(cam, sun_dir, pal);
+        // 5d. Immersive first-person player body (waist arms hidden only when Experimental combat arms take over).
+        self.player_body.draw(cam, sun_dir, pal, hide_player_arms);
 
         // 6. Stage 5 world-space dandelion seeds, pollen/fireflies, butterflies, leaves, petals & air ripples.
         self.particles.draw(cam, t, pal);

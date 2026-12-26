@@ -1025,7 +1025,7 @@ impl PlayerBody3D {
         self.pose.r_knee_bend = (opp_s.max(0.0) * lerp(0.32, 0.68, rb) + (-opp_s).max(0.0) * 0.18) * mb + ab * 0.26;
     }
 
-    pub fn draw(&self, cam: &FirstPersonCamera, sun_dir: Vec3, pal: &Palette) {
+    pub fn draw(&self, cam: &FirstPersonCamera, sun_dir: Vec3, pal: &Palette, hide_arms: bool) {
         // 1. Grounded soft player contact shadow anchored on terrain beneath feet.
         if let Some(smat) = &self.shadow_mat {
             let height_above_ground = (self.root_pos.y - self.ground_y).max(0.0);
@@ -1070,38 +1070,40 @@ impl PlayerBody3D {
         draw_mesh(&self.torso);
         draw_mesh(&self.collar);
 
-        // Articulated arms (shoulder -> upper arm -> bent elbow -> forearm -> detailed hand + fingers)
-        let shoulder_x = 0.228;
-        let shoulder_y = 1.385;
-        let elbow_y = -0.285;
+        // Articulated arms (hidden in Experimental Mode where camera-space combat arms take over!)
+        if !hide_arms {
+            let shoulder_x = 0.228;
+            let shoulder_y = 1.385;
+            let elbow_y = -0.285;
 
-        let l_upper_mat = torso_mat
-            * Mat4::from_translation(vec3(shoulder_x, shoulder_y, 0.0))
-            * Mat4::from_rotation_x(p.l_arm_pitch)
-            * Mat4::from_rotation_z(p.l_arm_roll);
-        mat.set_uniform("u_part_mat", l_upper_mat);
-        draw_mesh(&self.l_arm_upper);
+            let l_upper_mat = torso_mat
+                * Mat4::from_translation(vec3(shoulder_x, shoulder_y, 0.0))
+                * Mat4::from_rotation_x(p.l_arm_pitch)
+                * Mat4::from_rotation_z(p.l_arm_roll);
+            mat.set_uniform("u_part_mat", l_upper_mat);
+            draw_mesh(&self.l_arm_upper);
 
-        let l_fore_mat = l_upper_mat
-            * Mat4::from_translation(vec3(0.012, elbow_y, 0.006))
-            * Mat4::from_rotation_x(p.l_elbow_bend);
-        mat.set_uniform("u_part_mat", l_fore_mat);
-        draw_mesh(&self.l_forearm);
-        draw_mesh(&self.l_hand);
+            let l_fore_mat = l_upper_mat
+                * Mat4::from_translation(vec3(0.012, elbow_y, 0.006))
+                * Mat4::from_rotation_x(p.l_elbow_bend);
+            mat.set_uniform("u_part_mat", l_fore_mat);
+            draw_mesh(&self.l_forearm);
+            draw_mesh(&self.l_hand);
 
-        let r_upper_mat = torso_mat
-            * Mat4::from_translation(vec3(-shoulder_x, shoulder_y, 0.0))
-            * Mat4::from_rotation_x(p.r_arm_pitch)
-            * Mat4::from_rotation_z(p.r_arm_roll);
-        mat.set_uniform("u_part_mat", r_upper_mat);
-        draw_mesh(&self.r_arm_upper);
+            let r_upper_mat = torso_mat
+                * Mat4::from_translation(vec3(-shoulder_x, shoulder_y, 0.0))
+                * Mat4::from_rotation_x(p.r_arm_pitch)
+                * Mat4::from_rotation_z(p.r_arm_roll);
+            mat.set_uniform("u_part_mat", r_upper_mat);
+            draw_mesh(&self.r_arm_upper);
 
-        let r_fore_mat = r_upper_mat
-            * Mat4::from_translation(vec3(-0.012, elbow_y, 0.006))
-            * Mat4::from_rotation_x(p.r_elbow_bend);
-        mat.set_uniform("u_part_mat", r_fore_mat);
-        draw_mesh(&self.r_forearm);
-        draw_mesh(&self.r_hand);
+            let r_fore_mat = r_upper_mat
+                * Mat4::from_translation(vec3(-0.012, elbow_y, 0.006))
+                * Mat4::from_rotation_x(p.r_elbow_bend);
+            mat.set_uniform("u_part_mat", r_fore_mat);
+            draw_mesh(&self.r_forearm);
+            draw_mesh(&self.r_hand);
+        }
 
         // Articulated legs (hip -> thigh -> knee bend -> shin + leather explorer boot)
         let hip_x = 0.118;

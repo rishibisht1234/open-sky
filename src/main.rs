@@ -45,10 +45,14 @@ mod combat;
 mod game_mode;
 #[path = "experimental/magic.rs"]
 mod magic;
+#[path = "experimental/magic_vfx.rs"]
+mod magic_vfx;
 #[path = "experimental/projectiles.rs"]
 mod projectiles;
 #[path = "experimental/sound_fx.rs"]
 mod sound_fx;
+#[path = "experimental/weapon_animation.rs"]
+mod weapon_animation;
 #[path = "experimental/weapon_view3d.rs"]
 mod weapon_view3d;
 #[path = "experimental/weapons.rs"]
@@ -235,6 +239,9 @@ async fn main() {
                 scroll_weapon_dir,
                 world3d::terrain_height,
             );
+            for (bp, brad, bpow) in experimental.drain_world_blasts() {
+                world.trigger_blast_reaction(bp, brad, bpow);
+            }
         }
 
         if mode_3d {
@@ -274,7 +281,8 @@ async fn main() {
             world.update(&cam3d, dt, t, wind_strength, active_talk, &pal);
 
             // Render 3D sky dome, stars, clouds, mountains, meadow, trees, grass, village, characters & particles.
-            world.draw(&cam3d, time_of_day, t, wind_strength, &pal);
+            // Hide waist arms only in Experimental Mode where camera-space combat arms take over.
+            world.draw(&cam3d, time_of_day, t, wind_strength, experience_mode.is_experimental(), &pal);
 
             // Render Experimental Mode weapons, projectiles & range targets (no-op in Zen Mode).
             if experience_mode.is_experimental() {

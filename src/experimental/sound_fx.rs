@@ -49,18 +49,25 @@ fn synth_gun_fire() -> Vec<u8> {
     for i in 0..n {
         let t = i as f32 / SAMPLE_RATE as f32;
         let noise = rng.next_signed();
+        // Crisp 4ms mechanical trigger-sear click right before ignition!
+        let sear = if t < 0.012 {
+            (t * 2400.0 * std::f32::consts::TAU).sin() * (-t * 260.0).exp() * 0.45
+        } else {
+            0.0
+        };
+        let t_shot = (t - 0.004).max(0.0);
         // Low-pass filtered body roar + crisp high crack
-        let cutoff = (-t * 14.0).exp() * 0.48 + 0.06;
+        let cutoff = (-t_shot * 14.0).exp() * 0.48 + 0.06;
         lp += (noise - lp) * cutoff;
-        let crack = noise * (-t * 62.0).exp() * 0.65;
-        let body = lp * (-t * 16.0).exp() * 0.90;
+        let crack = if t >= 0.004 { noise * (-t_shot * 62.0).exp() * 0.65 } else { 0.0 };
+        let body = if t >= 0.004 { lp * (-t_shot * 16.0).exp() * 0.90 } else { 0.0 };
         // Tight sub-bass punch sweeping downward.
-        let freq = 48.0 + 130.0 * (-t * 36.0).exp();
+        let freq = 48.0 + 130.0 * (-t_shot * 36.0).exp();
         phase += freq * std::f32::consts::TAU / SAMPLE_RATE as f32;
-        let punch = phase.sin() * (-t * 24.0).exp() * 0.72;
+        let punch = if t >= 0.004 { phase.sin() * (-t_shot * 24.0).exp() * 0.72 } else { 0.0 };
         // Soft meadow tail echo around ~0.12s.
         let echo = if i > 5200 { out[i - 5200] * 0.19 } else { 0.0 };
-        out[i] = (crack + body + punch + echo) * 0.58;
+        out[i] = (sear + crack + body + punch + echo) * 0.58;
     }
     encode_wav_mono(&out)
 }
@@ -79,28 +86,77 @@ fn synth_gun_empty() -> Vec<u8> {
 }
 
 fn synth_gun_reload() -> Vec<u8> {
-    let n = (0.44_f32 * SAMPLE_RATE as f32) as usize;
-    let mut rng = Rng(0x91D4_0027);
+    // Soft latch click when starting reload.
+    let n = (0.12_f32 * SAMPLE_RATE as f32) as usize;
     let mut out = vec![0.0_f32; n];
-    let hit = |t: f32, start: f32, freq: f32, decay: f32| -> f32 {
-        let dt = t - start;
-        if dt < 0.0 {
-            0.0
-        } else {
-            (dt * freq * std::f32::consts::TAU).sin() * (-dt * decay).exp()
-        }
-    };
     for (i, sample) in out.iter_mut().enumerate() {
         let t = i as f32 / SAMPLE_RATE as f32;
-        let n_burst = if (0.14..0.22).contains(&t) {
-            rng.next_signed() * (-((t - 0.14) * 38.0)).exp() * 0.22
+        *sample = (t * 980.0 * std::f32::consts::TAU).sin() * (-t * 78.0).exp() * 0.42;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_gun_mag_out() -> Vec<u8> {
+    let n = (0.20_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x28F1_103B);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let click = (t * 540.0 * std::f32::consts::TAU).sin() * (-t * 54.0).exp() * 0.48;
+        let scrape = rng.next_signed() * (-t * 26.0).exp() * 0.16;
+        *sample = (click + scrape) * 0.56;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_gun_mag_in() -> Vec<u8> {
+    let n = (0.22_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x71B4_A209);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let seat = (t * 260.0 * std::f32::consts::TAU).sin() * (-t * 38.0).exp() * 0.42;
+        let lock = if t > 0.055 {
+            let dt = t - 0.055;
+            (dt * 860.0 * std::f32::consts::TAU).sin() * (-dt * 66.0).exp() * 0.54
+                + rng.next_signed() * (-dt * 92.0).exp() * 0.24
         } else {
             0.0
         };
-        let mag_out = hit(t, 0.01, 520.0, 58.0) * 0.42;
-        let mag_in = hit(t, 0.18, 760.0, 62.0) * 0.48;
-        let slide = hit(t, 0.30, 1280.0, 55.0) * 0.45 + hit(t, 0.34, 940.0, 48.0) * 0.36;
-        *sample = (mag_out + mag_in + slide + n_burst) * 0.55;
+        *sample = (seat + lock) * 0.62;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_gun_slide_rack() -> Vec<u8> {
+    let n = (0.28_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x6D04_E9A1);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let back = (t * 1120.0 * std::f32::consts::TAU).sin() * (-t * 48.0).exp() * 0.46
+            + rng.next_signed() * (-t * 44.0).exp() * 0.18;
+        let fwd = if t > 0.11 {
+            let dt = t - 0.11;
+            (dt * 1580.0 * std::f32::consts::TAU).sin() * (-dt * 68.0).exp() * 0.56
+                + (dt * 680.0 * std::f32::consts::TAU).sin() * (-dt * 42.0).exp() * 0.34
+                + rng.next_signed() * (-dt * 110.0).exp() * 0.24
+        } else {
+            0.0
+        };
+        *sample = (back + fwd) * 0.58;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_casing_clink() -> Vec<u8> {
+    let n = (0.14_f32 * SAMPLE_RATE as f32) as usize;
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let ping = (t * 3680.0 * std::f32::consts::TAU).sin() * (-t * 42.0).exp() * 0.24
+            + (t * 5420.0 * std::f32::consts::TAU).sin() * (-t * 58.0).exp() * 0.16;
+        *sample = ping * 0.36;
     }
     encode_wav_mono(&out)
 }
@@ -116,6 +172,39 @@ fn synth_bow_draw() -> Vec<u8> {
         lp += (rng.next_signed() - lp) * 0.12;
         let creak = (t * (190.0 + t * 240.0) * std::f32::consts::TAU).sin() * 0.14;
         *sample = (lp * 0.28 + creak) * env * 0.38;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_bow_nock() -> Vec<u8> {
+    let n = (0.14_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x3E11_809A);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let brush = rng.next_signed() * (-t * 36.0).exp() * 0.14;
+        let click = if t > 0.045 {
+            let dt = t - 0.045;
+            (dt * 920.0 * std::f32::consts::TAU).sin() * (-dt * 88.0).exp() * 0.48
+        } else {
+            0.0
+        };
+        *sample = (brush + click) * 0.52;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_bow_creak() -> Vec<u8> {
+    let n = (0.28_f32 * SAMPLE_RATE as f32) as usize;
+    let mut out = vec![0.0_f32; n];
+    let mut phase = 0.0_f32;
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let env = (t / 0.05).min(1.0) * (1.0 - t / 0.28).max(0.0);
+        let freq = 148.0 + (t * 28.0).sin() * 22.0 + t * 140.0;
+        phase += freq * std::f32::consts::TAU / SAMPLE_RATE as f32;
+        let wood = (phase.sin() * 0.6 + (phase * 2.0).sin() * 0.25) * 0.32;
+        *sample = wood * env * 0.46;
     }
     encode_wav_mono(&out)
 }
@@ -156,6 +245,42 @@ fn synth_magic_cast() -> Vec<u8> {
         lp += (rng.next_signed() - lp) * 0.22;
         let air = lp * (-t * 8.0).exp() * 0.32;
         *sample = ((c1 + c2 + c3) * 0.26 + air) * env * 0.62;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_arcane_cast() -> Vec<u8> {
+    let n = (0.48_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x5A2F_E811);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let env = (t / 0.012).min(1.0) * (-t * 5.8).exp();
+        // Crisp crystalline ascending harmonic chord distinct from Fireball's warm whoosh.
+        let c1 = (t * (659.25 + t * 180.0) * std::f32::consts::TAU).sin() * 0.34;
+        let c2 = (t * (987.77 + t * 320.0) * std::f32::consts::TAU).sin() * 0.26;
+        let c3 = (t * 1567.98 * std::f32::consts::TAU).sin() * 0.20;
+        let glint = rng.next_signed() * (-t * 22.0).exp() * 0.14;
+        *sample = (c1 + c2 + c3 + glint) * env * 0.62;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_magic_explosion() -> Vec<u8> {
+    let n = (0.76_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x1B9C_44D7);
+    let mut out = vec![0.0_f32; n];
+    let mut phase = 0.0_f32;
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let sub_freq = 46.0 + 190.0 * (-t * 14.0).exp();
+        phase += sub_freq * std::f32::consts::TAU / SAMPLE_RATE as f32;
+        let pulse = phase.sin() * (-t * 6.4).exp() * 0.62;
+        let chime = ((t * 1174.66 * std::f32::consts::TAU).sin() * 0.22
+            + (t * 1760.0 * std::f32::consts::TAU).sin() * 0.16)
+            * (-t * 5.2).exp();
+        let shimmer = rng.next_signed() * (-t * 18.0).exp() * 0.26;
+        *sample = ((pulse + chime + shimmer) * 0.85).tanh() * 0.72;
     }
     encode_wav_mono(&out)
 }
@@ -286,9 +411,17 @@ pub struct SoundFx {
     gun_fire: Option<Sound>,
     gun_empty: Option<Sound>,
     gun_reload: Option<Sound>,
+    gun_mag_out: Option<Sound>,
+    gun_mag_in: Option<Sound>,
+    gun_slide_rack: Option<Sound>,
+    gun_casing_clink: Option<Sound>,
     bow_draw: Option<Sound>,
+    bow_nock: Option<Sound>,
+    bow_creak: Option<Sound>,
     bow_release: Option<Sound>,
     magic_cast: Option<Sound>,
+    arcane_cast: Option<Sound>,
+    magic_explosion: Option<Sound>,
     magic_tier: Option<Sound>,
     gust_pulse: Option<Sound>,
     sun_bolt: Option<Sound>,
@@ -304,9 +437,17 @@ impl SoundFx {
         let gun_fire = load_sound_from_bytes(&synth_gun_fire()).await.ok();
         let gun_empty = load_sound_from_bytes(&synth_gun_empty()).await.ok();
         let gun_reload = load_sound_from_bytes(&synth_gun_reload()).await.ok();
+        let gun_mag_out = load_sound_from_bytes(&synth_gun_mag_out()).await.ok();
+        let gun_mag_in = load_sound_from_bytes(&synth_gun_mag_in()).await.ok();
+        let gun_slide_rack = load_sound_from_bytes(&synth_gun_slide_rack()).await.ok();
+        let gun_casing_clink = load_sound_from_bytes(&synth_casing_clink()).await.ok();
         let bow_draw = load_sound_from_bytes(&synth_bow_draw()).await.ok();
+        let bow_nock = load_sound_from_bytes(&synth_bow_nock()).await.ok();
+        let bow_creak = load_sound_from_bytes(&synth_bow_creak()).await.ok();
         let bow_release = load_sound_from_bytes(&synth_bow_release()).await.ok();
         let magic_cast = load_sound_from_bytes(&synth_magic_cast()).await.ok();
+        let arcane_cast = load_sound_from_bytes(&synth_arcane_cast()).await.ok();
+        let magic_explosion = load_sound_from_bytes(&synth_magic_explosion()).await.ok();
         let magic_tier = load_sound_from_bytes(&synth_magic_tier()).await.ok();
         let gust_pulse = load_sound_from_bytes(&synth_gust_pulse()).await.ok();
         let sun_bolt = load_sound_from_bytes(&synth_sun_bolt()).await.ok();
@@ -320,9 +461,17 @@ impl SoundFx {
             gun_fire,
             gun_empty,
             gun_reload,
+            gun_mag_out,
+            gun_mag_in,
+            gun_slide_rack,
+            gun_casing_clink,
             bow_draw,
+            bow_nock,
+            bow_creak,
             bow_release,
             magic_cast,
+            arcane_cast,
+            magic_explosion,
             magic_tier,
             gust_pulse,
             sun_bolt,
@@ -364,11 +513,35 @@ impl SoundFx {
     }
 
     pub fn play_gun_reload(&self) {
-        self.play(self.gun_reload.as_ref(), 0.52);
+        self.play(self.gun_reload.as_ref(), 0.42);
+    }
+
+    pub fn play_gun_mag_out(&self) {
+        self.play(self.gun_mag_out.as_ref(), 0.48);
+    }
+
+    pub fn play_gun_mag_in(&self) {
+        self.play(self.gun_mag_in.as_ref(), 0.56);
+    }
+
+    pub fn play_gun_slide_rack(&self) {
+        self.play(self.gun_slide_rack.as_ref(), 0.54);
+    }
+
+    pub fn play_casing_clink(&self) {
+        self.play(self.gun_casing_clink.as_ref(), 0.24);
     }
 
     pub fn play_bow_draw(&self) {
         self.play(self.bow_draw.as_ref(), 0.36);
+    }
+
+    pub fn play_bow_nock(&self) {
+        self.play(self.bow_nock.as_ref(), 0.42);
+    }
+
+    pub fn play_bow_creak(&self) {
+        self.play(self.bow_creak.as_ref(), 0.36);
     }
 
     pub fn play_bow_release(&self, power: f32) {
@@ -377,6 +550,14 @@ impl SoundFx {
 
     pub fn play_magic_cast(&self, power: f32) {
         self.play(self.magic_cast.as_ref(), 0.42 + 0.26 * power.clamp(0.0, 1.0));
+    }
+
+    pub fn play_arcane_cast(&self, power: f32) {
+        self.play(self.arcane_cast.as_ref(), 0.44 + 0.24 * power.clamp(0.0, 1.0));
+    }
+
+    pub fn play_magic_explosion(&self, power: f32) {
+        self.play(self.magic_explosion.as_ref(), 0.46 + 0.30 * power.clamp(0.0, 1.0));
     }
 
     pub fn play_magic_tier(&self) {

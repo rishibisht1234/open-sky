@@ -351,6 +351,11 @@ impl Village3D {
 
     pub fn update(&mut self, dt: f32, t: f32, wind: f32) {
         self.house.update(dt, t, wind);
+        self.pond.update(dt);
+    }
+
+    pub fn trigger_pond_ripple(&mut self, pos: Vec3, strength: f32) {
+        self.pond.trigger_ripple(pos, strength);
     }
 
     pub fn draw(&mut self, cam: &FirstPersonCamera, sun_dir: Vec3, t: f32, wind: f32, pal: &Palette) {

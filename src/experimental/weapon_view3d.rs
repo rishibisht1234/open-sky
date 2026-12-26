@@ -6,8 +6,10 @@ use macroquad::prelude::*;
 
 use crate::camera3d::FirstPersonCamera;
 use crate::combat::{PracticeTarget, TargetKind};
+use crate::magic_vfx;
 use crate::palette::{lerp, rgb, Palette};
-use crate::weapons::{WeaponCategory, WeaponData, WeaponInventory};
+use crate::weapon_animation::WeaponRigPose;
+use crate::weapons::{CastingState, WeaponCategory, WeaponData, WeaponInventory};
 
 const VIEW_VERT: &str = r#"#version 100
 attribute vec3 position;
@@ -176,6 +178,36 @@ impl VBuilder {
         }
     }
 
+    /// Adds a sleek beveled box (used for machined slide, frame, sights & trigger guard).
+    fn box_prism(&mut self, c: Vec3, half: Vec3, col: Color, kind: f32) {
+        let sx = half.x;
+        let sy = half.y;
+        let sz = half.z;
+        let faces: [([Vec3; 4], Vec3); 6] = [
+            // Front (+Z)
+            ([vec3(-sx, -sy, sz), vec3(sx, -sy, sz), vec3(sx, sy, sz), vec3(-sx, sy, sz)], Vec3::Z),
+            // Back (-Z)
+            ([vec3(sx, -sy, -sz), vec3(-sx, -sy, -sz), vec3(-sx, sy, -sz), vec3(sx, sy, -sz)], -Vec3::Z),
+            // Right (+X)
+            ([vec3(sx, -sy, sz), vec3(sx, -sy, -sz), vec3(sx, sy, -sz), vec3(sx, sy, sz)], Vec3::X),
+            // Left (-X)
+            ([vec3(-sx, -sy, -sz), vec3(-sx, -sy, sz), vec3(-sx, sy, sz), vec3(-sx, sy, -sz)], -Vec3::X),
+            // Top (+Y)
+            ([vec3(-sx, sy, sz), vec3(sx, sy, sz), vec3(sx, sy, -sz), vec3(-sx, sy, -sz)], Vec3::Y),
+            // Bottom (-Y)
+            ([vec3(-sx, -sy, -sz), vec3(sx, -sy, -sz), vec3(sx, -sy, sz), vec3(-sx, -sy, sz)], -Vec3::Y),
+        ];
+        for (corners, n) in faces {
+            let b = self.verts.len() as u16;
+            for corner in corners {
+                let mut v = Vertex::new(c.x + corner.x, c.y + corner.y, c.z + corner.z, 0.0, 0.0, col);
+                v.normal = vec4(n.x, n.y, n.z, kind);
+                self.verts.push(v);
+            }
+            self.inds.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+
     fn finish(self) -> Mesh {
         Mesh {
             vertices: self.verts,
@@ -185,59 +217,195 @@ impl VBuilder {
     }
 }
 
-fn build_gun_mesh() -> Mesh {
-    let mut b = VBuilder::new();
-    let walnut = rgb(124, 82, 52);
-    let steel = rgb(72, 80, 92);
-    let brass = rgb(218, 178, 98);
-    // Curved walnut handle grip.
-    b.tube(
+/// Multi-part stylized fantasy sidearm (`frame`, `slide`, `trigger`, `mag`) sharing `VIEW_MAT`.
+fn build_gun_meshes() -> (Mesh, Mesh, Mesh, Mesh) {
+    let walnut = rgb(128, 84, 52);
+    let walnut_dark = rgb(94, 58, 36);
+    let steel = rgb(68, 76, 88);
+    let steel_hi = rgb(96, 108, 122);
+    let steel_dark = rgb(44, 50, 58);
+    let brass = rgb(222, 182, 98);
+    let sight_glow = rgb(252, 232, 168);
+
+    // 1. Static lower frame: sculpted walnut grip + checkering + brass pommel + dust cover + barrel + trigger guard!
+    let mut fb = VBuilder::new();
+    // Curved walnut handle grip angled ergonomically back toward player.
+    fb.tube(
         &[
-            (vec3(0.0, -0.14, 0.04), 0.022, 0.032, walnut),
-            (vec3(0.0, -0.04, 0.01), 0.024, 0.034, walnut),
-            (vec3(0.0, 0.02, -0.01), 0.025, 0.036, walnut),
+            (vec3(0.0, -0.145, 0.068), 0.021, 0.032, walnut_dark),
+            (vec3(0.0, -0.075, 0.044), 0.023, 0.034, walnut),
+            (vec3(0.0, -0.015, 0.020), 0.024, 0.036, walnut),
+            (vec3(0.0, 0.024, 0.008), 0.024, 0.034, walnut_dark),
         ],
-        8,
+        10,
         0.0,
     );
-    // Brushed steel receiver + sleek barrel pointing along -Z (camera forward in view basis).
-    b.tube(
+    // Subtle raised grip side panels + brass pommel cap.
+    for side in [-1.0_f32, 1.0] {
+        fb.ellipsoid(vec3(side * 0.020, -0.068, 0.040), vec3(0.008, 0.056, 0.024), 5, 8, walnut_dark, 0.0);
+        fb.ellipsoid(vec3(side * 0.026, -0.042, 0.032), vec3(0.004, 0.005, 0.005), 4, 6, brass, 1.0);
+        fb.ellipsoid(vec3(side * 0.026, -0.098, 0.052), vec3(0.004, 0.005, 0.005), 4, 6, brass, 1.0);
+    }
+    fb.box_prism(vec3(0.0, -0.148, 0.070), vec3(0.023, 0.010, 0.032), brass, 1.0);
+
+    // Lower steel receiver & accessory rail dust cover.
+    fb.box_prism(vec3(0.0, 0.026, -0.095), vec3(0.022, 0.016, 0.145), steel_dark, 1.0);
+    fb.box_prism(vec3(0.0, 0.012, -0.165), vec3(0.017, 0.009, 0.070), brass, 1.0);
+    // Fluted inner barrel peeking cleanly from front muzzle + dark bore cap!
+    fb.tube(
         &[
-            (vec3(0.0, 0.045, 0.04), 0.028, 0.026, steel),
-            (vec3(0.0, 0.045, -0.12), 0.026, 0.024, steel),
-            (vec3(0.0, 0.045, -0.32), 0.019, 0.019, steel),
+            (vec3(0.0, 0.048, -0.02), 0.014, 0.014, steel_hi),
+            (vec3(0.0, 0.048, -0.305), 0.014, 0.014, steel_hi),
         ],
         10,
         1.0,
     );
-    // Brass muzzle ring, frame band & sleek top rear sight bead.
-    b.ellipsoid(vec3(0.0, 0.045, -0.315), vec3(0.024, 0.024, 0.018), 5, 8, brass, 1.0);
-    b.ellipsoid(vec3(0.0, 0.036, -0.04), vec3(0.026, 0.019, 0.062), 5, 8, brass, 1.0);
-    b.ellipsoid(vec3(0.0, 0.072, -0.03), vec3(0.008, 0.009, 0.010), 4, 6, brass, 1.0);
-    b.finish()
+    fb.ellipsoid(vec3(0.0, 0.048, -0.306), vec3(0.019, 0.019, 0.010), 5, 10, brass, 1.0);
+    fb.disc_z(vec3(0.0, 0.048, -0.312), 0.009, -0.002, 10, rgb(22, 22, 26), 0.0);
+
+    // Curved steel trigger guard loop.
+    fb.tube(
+        &[
+            (vec3(0.0, 0.016, -0.072), 0.0055, 0.007, steel),
+            (vec3(0.0, -0.036, -0.068), 0.0055, 0.007, steel),
+            (vec3(0.0, -0.042, -0.020), 0.0055, 0.007, steel),
+            (vec3(0.0, -0.012, 0.012), 0.0055, 0.007, steel),
+        ],
+        6,
+        1.0,
+    );
+    // Beaver-tail rear tang.
+    fb.ellipsoid(vec3(0.0, 0.030, 0.044), vec3(0.020, 0.012, 0.026), 5, 8, steel, 1.0);
+
+    // 2. Animated closed-back upper slide with gripping serrations, ejection port & twin-dot blade sights!
+    let mut sb = VBuilder::new();
+    // Main beveled steel slide body (closed back face so zero hollow cylinder peeking!).
+    sb.box_prism(vec3(0.0, 0.056, -0.105), vec3(0.023, 0.020, 0.168), steel, 1.0);
+    sb.box_prism(vec3(0.0, 0.074, -0.105), vec3(0.018, 0.006, 0.164), steel_hi, 1.0);
+    // Brass fantasy side inlay stripe along both flanks.
+    for side in [-1.0_f32, 1.0] {
+        sb.box_prism(vec3(side * 0.0238, 0.056, -0.165), vec3(0.0018, 0.004, 0.065), brass, 1.0);
+        // Rear gripping serrations.
+        for ri in 0..5 {
+            let rz = -0.002 + ri as f32 * 0.014;
+            sb.box_prism(vec3(side * 0.0238, 0.056, rz), vec3(0.002, 0.015, 0.003), steel_dark, 1.0);
+        }
+    }
+    // Recessed brass-rimmed ejection port opening on right side.
+    sb.box_prism(vec3(0.020, 0.066, -0.102), vec3(0.005, 0.011, 0.038), steel_dark, 0.0);
+    // Crisp rear notched blade sights (twin glowing alignment dots!) + front post sight!
+    sb.box_prism(vec3(-0.011, 0.085, 0.048), vec3(0.006, 0.008, 0.009), steel_dark, 1.0);
+    sb.box_prism(vec3(0.011, 0.085, 0.048), vec3(0.006, 0.008, 0.009), steel_dark, 1.0);
+    sb.ellipsoid(vec3(-0.011, 0.086, 0.058), vec3(0.0035, 0.0035, 0.0025), 4, 6, sight_glow, 2.0);
+    sb.ellipsoid(vec3(0.011, 0.086, 0.058), vec3(0.0035, 0.0035, 0.0025), 4, 6, sight_glow, 2.0);
+    sb.box_prism(vec3(0.0, 0.086, -0.258), vec3(0.0035, 0.009, 0.007), brass, 1.0);
+    sb.ellipsoid(vec3(0.0, 0.091, -0.252), vec3(0.0035, 0.0035, 0.0025), 4, 6, sight_glow, 2.0);
+
+    // 3. Animated curved brass trigger (pivots back on shot!).
+    let mut tb = VBuilder::new();
+    tb.tube(
+        &[
+            (vec3(0.0, 0.012, -0.025), 0.0045, 0.006, brass),
+            (vec3(0.0, -0.012, -0.032), 0.0045, 0.006, brass),
+            (vec3(0.0, -0.028, -0.022), 0.0040, 0.0055, brass),
+        ],
+        6,
+        1.0,
+    );
+
+    // 4. Detachable steel magazine + brass baseplate & peeking brass cartridge tip!
+    let mut mb = VBuilder::new();
+    mb.box_prism(vec3(0.0, -0.086, 0.052), vec3(0.015, 0.068, 0.022), steel_dark, 1.0);
+    mb.box_prism(vec3(0.0, -0.156, 0.072), vec3(0.021, 0.009, 0.029), brass, 1.0);
+    mb.ellipsoid(vec3(0.0, -0.018, 0.038), vec3(0.007, 0.007, 0.018), 4, 8, brass, 1.0);
+
+    (fb.finish(), sb.finish(), tb.finish(), mb.finish())
 }
 
-fn build_bow_mesh() -> Mesh {
-    let mut b = VBuilder::new();
-    let ash = rgb(146, 102, 66);
-    let leather = rgb(78, 52, 36);
-    let brass = rgb(214, 178, 104);
-    // Graceful compact ash-wood recurve limbs arcing cleanly inside the frame.
-    b.tube(
+/// Multi-part flexing stylized recurve bow (`riser`, `top_limb`, `bot_limb`, `arrow`) on `VIEW_MAT`.
+fn build_bow_meshes() -> (Mesh, Mesh, Mesh, Mesh) {
+    let ash = rgb(150, 106, 68);
+    let ash_dark = rgb(118, 80, 48);
+    let leather = rgb(82, 54, 38);
+    let brass = rgb(222, 182, 102);
+    let steel = rgb(206, 214, 224);
+    let fletch_a = rgb(246, 238, 222);
+    let fletch_b = rgb(198, 78, 62);
+
+    // 1. Sculpted wooden riser + wrapped leather grip + brass arrow rest shelf & decorative rings.
+    let mut rb = VBuilder::new();
+    rb.tube(
         &[
-            (vec3(0.0, -0.32, 0.055), 0.008, 0.009, brass),
-            (vec3(0.0, -0.24, -0.015), 0.011, 0.015, ash),
-            (vec3(0.0, -0.13, -0.060), 0.013, 0.019, ash),
-            (vec3(0.0, -0.045, -0.038), 0.015, 0.020, leather),
-            (vec3(0.0, 0.045, -0.038), 0.015, 0.020, leather),
-            (vec3(0.0, 0.13, -0.060), 0.013, 0.019, ash),
-            (vec3(0.0, 0.24, -0.015), 0.011, 0.015, ash),
-            (vec3(0.0, 0.32, 0.055), 0.008, 0.009, brass),
+            (vec3(0.0, -0.095, -0.052), 0.014, 0.020, ash_dark),
+            (vec3(0.0, -0.048, -0.038), 0.016, 0.022, leather),
+            (vec3(0.0, 0.048, -0.038), 0.016, 0.022, leather),
+            (vec3(0.0, 0.095, -0.052), 0.014, 0.020, ash_dark),
+        ],
+        10,
+        0.0,
+    );
+    // Decorative brass grip collars & carved side arrow rest shelf.
+    rb.ellipsoid(vec3(0.0, 0.056, -0.038), vec3(0.019, 0.008, 0.024), 4, 10, brass, 1.0);
+    rb.ellipsoid(vec3(0.0, -0.056, -0.038), vec3(0.019, 0.008, 0.024), 4, 10, brass, 1.0);
+    rb.box_prism(vec3(0.018, 0.018, -0.036), vec3(0.014, 0.005, 0.018), brass, 1.0);
+
+    // 2. Flexing upper recurve limb (pivot at riser top socket y = +0.095, z = -0.052; tip at y = +0.25, z = +0.105).
+    let mut tb = VBuilder::new();
+    tb.tube(
+        &[
+            (vec3(0.0, 0.00, 0.00), 0.013, 0.019, ash),
+            (vec3(0.0, 0.11, -0.012), 0.011, 0.016, ash),
+            (vec3(0.0, 0.21, 0.042), 0.009, 0.013, ash_dark),
+            (vec3(0.0, 0.255, 0.105), 0.008, 0.009, brass),
         ],
         8,
         0.0,
     );
-    b.finish()
+    tb.ellipsoid(vec3(0.0, 0.258, 0.110), vec3(0.011, 0.011, 0.012), 4, 8, brass, 1.0);
+
+    // 3. Flexing lower recurve limb (mirror around y = -0.095, z = -0.052).
+    let mut bb = VBuilder::new();
+    bb.tube(
+        &[
+            (vec3(0.0, 0.00, 0.00), 0.013, 0.019, ash),
+            (vec3(0.0, -0.11, -0.012), 0.011, 0.016, ash),
+            (vec3(0.0, -0.21, 0.042), 0.009, 0.013, ash_dark),
+            (vec3(0.0, -0.255, 0.105), 0.008, 0.009, brass),
+        ],
+        8,
+        0.0,
+    );
+    bb.ellipsoid(vec3(0.0, -0.258, 0.110), vec3(0.011, 0.011, 0.012), 4, 8, brass, 1.0);
+
+    // 4. Solid 3D Arrow pointing along -Z (nock at z = 0, broadhead tip at z = -0.52).
+    let mut ab = VBuilder::new();
+    ab.tube(
+        &[
+            (vec3(0.0, 0.0, 0.00), 0.0045, 0.0045, brass), // nock cap
+            (vec3(0.0, 0.0, -0.03), 0.0048, 0.0048, ash),
+            (vec3(0.0, 0.0, -0.44), 0.0045, 0.0045, ash),
+        ],
+        6,
+        0.0,
+    );
+    // Forged steel broadhead tip.
+    ab.tube(
+        &[
+            (vec3(0.0, 0.0, -0.44), 0.008, 0.004, steel),
+            (vec3(0.0, 0.0, -0.52), 0.001, 0.001, steel),
+        ],
+        4,
+        1.0,
+    );
+    // 3 crisp feathered fletchings (cream & terracotta).
+    for (i, col) in [fletch_a, fletch_b, fletch_a].iter().enumerate() {
+        let ang = i as f32 * std::f32::consts::TAU / 3.0;
+        let dx = ang.cos() * 0.012;
+        let dy = ang.sin() * 0.012;
+        ab.ellipsoid(vec3(dx, dy, -0.055), vec3(0.0025 + dy.abs() * 0.25, 0.0025 + dx.abs() * 0.25, 0.036), 4, 6, *col, 0.0);
+    }
+
+    (rb.finish(), tb.finish(), bb.finish(), ab.finish())
 }
 
 fn build_staff_mesh() -> Mesh {
@@ -451,11 +619,143 @@ fn build_dummy_mesh() -> Mesh {
     b.finish()
 }
 
+/// Unit sleeve tube pointing along local `+Y` (`y = 0` to `y = 1.0`) so any forearm/upper-arm
+/// segment can be stretched cleanly between shoulder → elbow → wrist!
+fn build_sleeve_unit_mesh() -> Mesh {
+    let mut b = VBuilder::new();
+    let slate = rgb(87, 112, 135);
+    let slate_lo = rgb(68, 88, 108);
+    let cream = rgb(208, 196, 174);
+    b.tube(
+        &[
+            (vec3(0.0, 0.00, 0.0), 0.056, 0.054, slate_lo),
+            (vec3(0.0, 0.45, 0.0), 0.050, 0.048, slate),
+            (vec3(0.0, 0.86, 0.0), 0.045, 0.043, slate),
+        ],
+        12,
+        0.0,
+    );
+    // Stitched canvas cuff band near wrist.
+    b.tube(
+        &[
+            (vec3(0.0, 0.84, 0.0), 0.047, 0.045, cream),
+            (vec3(0.0, 0.96, 0.0), 0.044, 0.042, slate_lo),
+        ],
+        12,
+        0.0,
+    );
+    b.finish()
+}
+
+/// Sculpted traveler hand pointing forward along local `-Z` (wrist at `z = 0`, fingers forward)
+/// matching `player_body3d.rs`'s skin tone, proportions, and left-wrist leather watch!
+fn build_fp_hand_mesh(is_left: bool, curl: f32) -> Mesh {
+    let mut b = VBuilder::new();
+    let side = if is_left { -1.0_f32 } else { 1.0_f32 };
+    let skin = rgb(206, 152, 118);
+    let skin_warm = rgb(184, 126, 96);
+    let strap = rgb(94, 62, 42);
+    let brass = rgb(214, 182, 112);
+    let dial = rgb(242, 238, 228);
+
+    // Wrist socket tucked seamlessly into cuff.
+    b.ellipsoid(vec3(0.0, 0.0, 0.005), vec3(0.032, 0.024, 0.030), 6, 10, skin_warm, 0.0);
+
+    // Left-wrist explorer wristwatch (matches player_body3d.rs!).
+    if is_left {
+        b.tube(
+            &[
+                (vec3(0.0, 0.0, 0.022), 0.035, 0.028, strap),
+                (vec3(0.0, 0.0, 0.002), 0.035, 0.028, strap),
+            ],
+            12,
+            0.0,
+        );
+        b.ellipsoid(vec3(0.0, 0.027, 0.012), vec3(0.017, 0.008, 0.017), 5, 8, brass, 1.0);
+        b.ellipsoid(vec3(0.0, 0.031, 0.012), vec3(0.013, 0.006, 0.013), 5, 8, dial, 0.0);
+    }
+
+    // Palm & knuckle ridge.
+    b.ellipsoid(vec3(0.0, 0.0, -0.048), vec3(0.038, 0.019, 0.044), 7, 10, skin, 0.0);
+    b.ellipsoid(vec3(0.0, 0.003, -0.086), vec3(0.036, 0.015, 0.015), 5, 8, skin_warm, 0.0);
+
+    // Curved inward thumb.
+    let th_drop = lerp(0.014, 0.036, curl);
+    b.tube(
+        &[
+            (vec3(-side * 0.030, -0.002, -0.038), 0.011, 0.010, skin),
+            (vec3(-side * 0.046, -th_drop * 0.5, -0.068), 0.0092, 0.0088, skin),
+            (vec3(-side * 0.042, -th_drop, -0.094), 0.0078, 0.0072, skin_warm),
+        ],
+        6,
+        0.0,
+    );
+    b.ellipsoid(vec3(-side * 0.042, -th_drop, -0.094), vec3(0.0078, 0.0078, 0.0078), 4, 6, skin_warm, 0.0);
+
+    // 4 tapered individual fingers bending smoothly with `curl` (0 = open casting, 1 = grip).
+    let f_specs = [
+        (-side * 0.025, 0.056_f32, 0.0084_f32),
+        (-side * 0.008, 0.062, 0.0085),
+        (side * 0.009, 0.057, 0.0079),
+        (side * 0.025, 0.046, 0.0070),
+    ];
+    for &(fx, flen, fr) in &f_specs {
+        let p0 = vec3(fx, 0.0, -0.086);
+        let drop1 = lerp(0.004, flen * 0.34, curl);
+        let drop2 = lerp(0.008, flen * 0.80, curl);
+        let z1 = -0.086 - flen * lerp(0.54, 0.44, curl);
+        let z2 = -0.086 - flen * lerp(1.0, 0.46, curl);
+        let p1 = vec3(fx, -drop1, z1);
+        let p2 = vec3(fx, -drop2, z2);
+        b.tube(
+            &[
+                (p0, fr, fr * 0.94, skin),
+                (p1, fr * 0.86, fr * 0.82, skin),
+                (p2, fr * 0.68, fr * 0.64, skin_warm),
+            ],
+            6,
+            0.0,
+        );
+        b.ellipsoid(p2, vec3(fr * 0.68, fr * 0.68, fr * 0.68), 4, 6, skin_warm, 0.0);
+    }
+
+    b.finish()
+}
+
+/// Builds a transform stretching a local `+Y` `[0..1]` segment from `a` to `b`.
+fn segment_matrix(a: Vec3, b: Vec3) -> Mat4 {
+    let dir = b - a;
+    let len = dir.length().max(0.001);
+    let y = dir / len;
+    let ref_z = if y.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+    let x = y.cross(ref_z).normalize_or_zero();
+    let z = x.cross(y).normalize_or_zero();
+    Mat4::from_cols(
+        x.extend(0.0),
+        (y * len).extend(0.0),
+        z.extend(0.0),
+        a.extend(1.0),
+    )
+}
+
 pub struct WeaponView3D {
-    gun_mesh: Mesh,
-    bow_mesh: Mesh,
+    gun_frame: Mesh,
+    gun_slide: Mesh,
+    gun_trigger: Mesh,
+    gun_mag: Mesh,
+    bow_riser: Mesh,
+    bow_limb_top: Mesh,
+    bow_limb_bot: Mesh,
+    arrow_mesh: Mesh,
+    #[allow(dead_code)]
     staff_mesh: Mesh,
+    #[allow(dead_code)]
     crystal_mesh: Mesh,
+    sleeve_mesh: Mesh,
+    l_hand_grip: Mesh,
+    r_hand_grip: Mesh,
+    l_hand_open: Mesh,
+    r_hand_open: Mesh,
     target_mesh: Mesh,
     rail_mesh: Mesh,
     lantern_mesh: Mesh,
@@ -499,11 +799,24 @@ impl WeaponView3D {
             }
         };
 
+        let (gun_frame, gun_slide, gun_trigger, gun_mag) = build_gun_meshes();
+        let (bow_riser, bow_limb_top, bow_limb_bot, arrow_mesh) = build_bow_meshes();
         Self {
-            gun_mesh: build_gun_mesh(),
-            bow_mesh: build_bow_mesh(),
+            gun_frame,
+            gun_slide,
+            gun_trigger,
+            gun_mag,
+            bow_riser,
+            bow_limb_top,
+            bow_limb_bot,
+            arrow_mesh,
             staff_mesh: build_staff_mesh(),
             crystal_mesh: build_crystal_mesh(),
+            sleeve_mesh: build_sleeve_unit_mesh(),
+            l_hand_grip: build_fp_hand_mesh(true, 0.88),
+            r_hand_grip: build_fp_hand_mesh(false, 0.90),
+            l_hand_open: build_fp_hand_mesh(true, 0.22),
+            r_hand_open: build_fp_hand_mesh(false, 0.30),
             target_mesh: build_target_mesh(),
             rail_mesh: build_rail_mesh(),
             lantern_mesh: build_lantern_mesh(),
@@ -514,28 +827,68 @@ impl WeaponView3D {
         }
     }
 
-    /// Computes camera basis matrix where local `+X = right`, `+Y = up`, `-Z = forward`.
+    /// Computes effective camera basis matching `to_macroquad_camera()` (including decaying recoil/shake!).
     fn cam_basis(cam: &FirstPersonCamera) -> Mat4 {
-        let fwd = cam.forward().normalize_or_zero();
-        let right = fwd.cross(Vec3::Y).normalize_or_zero();
+        let mq = cam.to_macroquad_camera();
+        let fwd = (mq.target - mq.position).normalize_or_zero();
+        let right = fwd.cross(mq.up).normalize_or_zero();
         let right = if right.length_squared() < 0.01 { Vec3::X } else { right };
         let up = right.cross(fwd).normalize_or_zero();
         Mat4::from_cols(
             right.extend(0.0),
             up.extend(0.0),
             (-fwd).extend(0.0),
-            cam.position.extend(1.0),
+            mq.position.extend(1.0),
         )
     }
 
-    /// Draws the active camera-relative 3D weapon viewmodel + ADS centering + rich firing FX + range targets.
+    /// Draws one complete articulated arm (shoulder -> sleeve -> elbow -> sleeve+cuff -> sculpted hand).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_arm(
+        &self,
+        mat: &Material,
+        basis: Mat4,
+        shoulder: Vec3,
+        elbow_hint: Vec3,
+        wrist: Vec3,
+        hand_rot: Vec3,
+        is_left: bool,
+        open_hand: bool,
+    ) {
+        let mid = shoulder.lerp(wrist, 0.52);
+        let elbow = mid.lerp(elbow_hint, 0.45);
+        // Upper arm sleeve (shoulder -> elbow).
+        let u_mat = basis * segment_matrix(shoulder, elbow);
+        mat.set_uniform("u_part_mat", u_mat);
+        draw_mesh(&self.sleeve_mesh);
+        // Forearm sleeve with stitched cream cuff (elbow -> wrist).
+        let f_mat = basis * segment_matrix(elbow, wrist);
+        mat.set_uniform("u_part_mat", f_mat);
+        draw_mesh(&self.sleeve_mesh);
+        // Sculpted wrist + palm + thumb + 4 curved fingers.
+        let h_mat = basis
+            * Mat4::from_translation(wrist)
+            * Mat4::from_rotation_y(hand_rot.y)
+            * Mat4::from_rotation_x(hand_rot.x)
+            * Mat4::from_rotation_z(hand_rot.z);
+        mat.set_uniform("u_part_mat", h_mat);
+        let mesh = match (is_left, open_hand) {
+            (true, true) => &self.l_hand_open,
+            (true, false) => &self.l_hand_grip,
+            (false, true) => &self.r_hand_open,
+            (false, false) => &self.r_hand_grip,
+        };
+        draw_mesh(mesh);
+    }
+
+    /// Draws the active camera-relative 3D weapon viewmodel + attached dual arms/hands + range targets.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         cam: &FirstPersonCamera,
         weapons: &WeaponInventory,
+        pose: &WeaponRigPose,
         targets: &[PracticeTarget],
-        ads_ratio: f32,
         sun_dir: Vec3,
         t: f32,
         pal: &Palette,
@@ -581,38 +934,84 @@ impl WeaponView3D {
             draw_mesh(mesh);
         }
 
-        // 2. Active first-person weapon viewmodel anchored cleanly past z_near (0.25).
-        let speed = vec2(cam.velocity().x, cam.velocity().z).length();
-        let bob_amt = (speed / 12.0).clamp(0.0, 1.0) * (1.0 - ads_ratio * 0.72);
-        let bob_x = (t * 6.5).sin() * 0.012 * bob_amt;
-        let bob_y = (t * 13.0).cos().abs() * 0.010 * bob_amt + (t * 1.9).sin() * 0.005 * (1.0 - ads_ratio * 0.5);
+        // 2. Camera-relative articulated arms, hands & socketed weapon viewmodel (past z_near = 0.25).
         let basis = Self::cam_basis(cam);
+        let w_mat = basis
+            * Mat4::from_translation(pose.weapon_pos)
+            * Mat4::from_rotation_y(pose.weapon_rot.y)
+            * Mat4::from_rotation_x(pose.weapon_rot.x)
+            * Mat4::from_rotation_z(pose.weapon_rot.z);
 
         let mut muzzle_world = None;
         let mut bow_draw_info = None;
         let mut staff_crystal_world = None;
 
-        if let Some(slot) = weapons.active() {
+        // Draw both physically connected traveler arms/hands matched to player_body3d.rs!
+        self.draw_arm(
+            mat,
+            basis,
+            pose.r_shoulder,
+            pose.r_elbow_hint,
+            pose.r_hand_pos,
+            pose.r_hand_rot,
+            false,
+            pose.r_finger_curl < 0.55,
+        );
+        self.draw_arm(
+            mat,
+            basis,
+            pose.l_shoulder,
+            pose.l_elbow_hint,
+            pose.l_hand_pos,
+            pose.l_hand_rot,
+            true,
+            pose.l_finger_curl < 0.55,
+        );
+
+        let slot_opt = weapons
+            .slots
+            .iter()
+            .find(|s| s.category == pose.visual_slot);
+        if let Some(slot) = slot_opt {
             match slot.data {
-                WeaponData::Gun { state, .. } => {
-                    let reload_dip = if state.reload_timer > 0.0 { -0.18 } else { 0.0 };
-                    let kick_z = state.recoil * 0.075;
-                    let kick_pitch = state.recoil * 0.19;
-                    // Smooth ADS centering brings barrel & iron sights cleanly below crosshair.
-                    let w_mat = basis
-                        * Mat4::from_translation(vec3(
-                            lerp(0.24, 0.0, ads_ratio) + bob_x,
-                            lerp(-0.20, -0.088, ads_ratio) + bob_y + reload_dip,
-                            lerp(-0.52, -0.58, ads_ratio) + kick_z,
-                        ))
-                        * Mat4::from_rotation_x(
-                            kick_pitch - ads_ratio * 0.025 + if state.reload_timer > 0.0 { -0.55 } else { 0.0 },
-                        );
+                WeaponData::Gun { spec, state } => {
+                    // 1. Static sculpted walnut + steel frame.
                     mat.set_uniform("u_part_mat", w_mat);
-                    draw_mesh(&self.gun_mesh);
+                    draw_mesh(&self.gun_frame);
+                    // 2. Animated blowback / slide-rack steel upper slide.
+                    let slide_z = state.slide_blowback * 0.068;
+                    let s_mat = w_mat * Mat4::from_translation(vec3(0.0, 0.0, slide_z));
+                    mat.set_uniform("u_part_mat", s_mat);
+                    draw_mesh(&self.gun_slide);
+                    // 3. Pivoting brass trigger.
+                    let t_mat = w_mat
+                        * Mat4::from_translation(vec3(0.0, 0.012, -0.025))
+                        * Mat4::from_rotation_x(-state.trigger_pull * 0.34)
+                        * Mat4::from_translation(vec3(0.0, -0.012, 0.025));
+                    mat.set_uniform("u_part_mat", t_mat);
+                    draw_mesh(&self.gun_trigger);
+                    // 4. Detachable magazine sliding cleanly down/out and back in during reload!
+                    let mag_drop = if state.reload_timer > 0.0 {
+                        let p = (1.0 - state.reload_timer / spec.reload_duration.max(0.01)).clamp(0.0, 1.0);
+                        if p < 0.16 {
+                            0.0
+                        } else if p < 0.42 {
+                            (p - 0.16) / 0.26
+                        } else if p < 0.62 {
+                            1.0 - (p - 0.42) / 0.20
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    let m_mat = w_mat * Mat4::from_translation(vec3(0.0, -0.175 * mag_drop, 0.062 * mag_drop));
+                    mat.set_uniform("u_part_mat", m_mat);
+                    draw_mesh(&self.gun_mag);
+
                     if state.muzzle_flash > 0.12 {
                         muzzle_world = Some((
-                            (w_mat * vec4(0.0, 0.045, -0.36, 1.0)).truncate(),
+                            (w_mat * vec4(0.0, 0.048, -0.34, 1.0)).truncate(),
                             state.muzzle_flash,
                             w_mat,
                         ));
@@ -624,43 +1023,73 @@ impl WeaponView3D {
                     } else {
                         0.0
                     };
-                    let pull = draw * 0.16;
-                    let w_mat = basis
-                        * Mat4::from_translation(vec3(
-                            lerp(0.30, 0.15, draw.max(ads_ratio * 0.85)) + bob_x,
-                            lerp(-0.14, -0.06, draw.max(ads_ratio * 0.6)) + bob_y,
-                            -0.72,
-                        ))
-                        * Mat4::from_rotation_z(lerp(0.24, 0.08, draw.max(ads_ratio * 0.8)));
-                    mat.set_uniform("u_part_mat", w_mat);
-                    draw_mesh(&self.bow_mesh);
-                    bow_draw_info = Some((w_mat, pull, draw, state.string_twang, spec.min_launch_speed, spec.max_launch_speed, spec.gravity_scale));
-                }
-                WeaponData::Magic { spec, state } => {
-                    let charge = if state.channeling {
-                        (state.charge_time / spec.full_charge_secs).clamp(0.0, 1.0)
+                    let pull_t = ((draw - 0.28) / 0.72).clamp(0.0, 1.0);
+                    let pull = pull_t * 0.19;
+                    // Physical limb flex + decaying twang vibration after release!
+                    let limb_vib = if draw <= 0.01 && state.string_twang > 0.01 {
+                        (t * 62.0).sin() * 0.055 * state.string_twang
                     } else {
                         0.0
                     };
-                    let w_mat = basis
-                        * Mat4::from_translation(vec3(
-                            lerp(0.31, 0.22, ads_ratio) + bob_x,
-                            -0.24 + bob_y + charge * 0.03,
-                            lerp(-0.68, -0.60, ads_ratio),
-                        ))
-                        * Mat4::from_rotation_x(-0.12 - charge * 0.14);
-                    mat.set_uniform("u_part_mat", w_mat);
-                    draw_mesh(&self.staff_mesh);
+                    let flex = pull_t * 0.22 + limb_vib;
 
-                    let c_scale = 0.85 + charge * 0.36;
-                    let c_mat = w_mat
-                        * Mat4::from_translation(vec3(0.0, 0.21, -0.02))
-                        * Mat4::from_rotation_y(t * (2.2 + charge * 9.0))
-                        * Mat4::from_scale(vec3(c_scale, c_scale, c_scale));
-                    mat.set_uniform("u_part_mat", c_mat);
-                    draw_mesh(&self.crystal_mesh);
-                    if charge > 0.04 {
-                        staff_crystal_world = Some(((c_mat * vec4(0.0, 0.0, 0.0, 1.0)).truncate(), charge));
+                    mat.set_uniform("u_part_mat", w_mat);
+                    draw_mesh(&self.bow_riser);
+
+                    let top_pivot = Mat4::from_translation(vec3(0.0, 0.095, -0.052))
+                        * Mat4::from_rotation_x(flex);
+                    let bot_pivot = Mat4::from_translation(vec3(0.0, -0.095, -0.052))
+                        * Mat4::from_rotation_x(-flex);
+                    let top_mat = w_mat * top_pivot;
+                    let bot_mat = w_mat * bot_pivot;
+                    mat.set_uniform("u_part_mat", top_mat);
+                    draw_mesh(&self.bow_limb_top);
+                    mat.set_uniform("u_part_mat", bot_mat);
+                    draw_mesh(&self.bow_limb_bot);
+
+                    // Draw solid 3D arrow only while retrieving/nocking/drawing (never permanently attached!).
+                    let arrow_tip_world = if draw > 0.08 {
+                        let a_local = if draw < 0.28 {
+                            let k = (draw - 0.08) / 0.20;
+                            vec3(lerp(0.14, 0.018, k), lerp(-0.08, 0.018, k), 0.058)
+                        } else {
+                            vec3(0.018, 0.018, 0.058 + pull)
+                        };
+                        let a_mat = w_mat * Mat4::from_translation(a_local);
+                        mat.set_uniform("u_part_mat", a_mat);
+                        draw_mesh(&self.arrow_mesh);
+                        Some((a_mat * vec4(0.0, 0.0, -0.52, 1.0)).truncate())
+                    } else {
+                        None
+                    };
+
+                    let str_top = (top_mat * vec4(0.0, 0.258, 0.110, 1.0)).truncate();
+                    let str_bot = (bot_mat * vec4(0.0, -0.258, 0.110, 1.0)).truncate();
+                    bow_draw_info = Some((
+                        w_mat,
+                        str_top,
+                        str_bot,
+                        arrow_tip_world,
+                        pull,
+                        draw,
+                        state.string_twang,
+                        spec.min_launch_speed,
+                        spec.max_launch_speed,
+                        spec.gravity_scale,
+                    ));
+                }
+                WeaponData::Magic { spec, state } => {
+                    // Bare Frieren-inspired casting hands — no wooden staff!
+                    let charge = if state.channeling {
+                        (state.charge_time / spec.full_charge_secs.max(0.01)).clamp(0.0, 1.0)
+                    } else {
+                        state.last_charge
+                    };
+                    if state.casting_state != CastingState::Idle || state.release_flash > 0.02 {
+                        let cp_world = (basis * pose.cast_point_local.extend(1.0)).truncate();
+                        let rh_world = (basis * pose.r_hand_pos.extend(1.0)).truncate();
+                        let lh_world = (basis * pose.l_hand_pos.extend(1.0)).truncate();
+                        staff_crystal_world = Some((cp_world, rh_world, lh_world, state.spell_kind, charge, state.casting_state, state.release_flash));
                     }
                 }
             }
@@ -681,31 +1110,29 @@ impl WeaponView3D {
             draw_line_3d(mp - up_w * sp, mp + up_w * sp, flare_c);
             draw_line_3d(mp, mp + fwd_w * (sp * 1.55), flare_c);
         }
-        if let Some((w_mat, pull, draw, twang, min_spd, max_spd, grav_scale)) = bow_draw_info {
-            let top = (w_mat * vec4(0.0, 0.32, 0.055, 1.0)).truncate();
-            let bot = (w_mat * vec4(0.0, -0.32, 0.055, 1.0)).truncate();
+        if let Some((w_mat, str_top, str_bot, arrow_tip_w, pull, draw, twang, min_spd, max_spd, grav_scale)) = bow_draw_info {
             let vib = if draw <= 0.01 && twang > 0.01 {
                 (t * 78.0).sin() * 0.032 * twang
             } else {
                 0.0
             };
-            let nock = (w_mat * vec4(vib, 0.0, 0.055 + pull, 1.0)).truncate();
-            let tip = (w_mat * vec4(0.0, 0.0, -0.44 + pull * 0.45, 1.0)).truncate();
+            let nock = (w_mat * vec4(vib + if draw >= 0.28 { 0.018 } else { 0.0 }, if draw >= 0.28 { 0.018 } else { 0.0 }, 0.058 + pull, 1.0)).truncate();
             let string_col = rgb(238, 232, 218);
-            draw_line_3d(top, nock, string_col);
-            draw_line_3d(nock, bot, string_col);
-            if draw > 0.02 {
-                draw_line_3d(nock, tip, rgb(124, 86, 54));
-                let flick = 1.0 + (t * 38.0).sin() * 0.18;
-                let tip_col = if draw > 0.90 { rgb(255, 240, 152) } else { rgb(255, 166, 56) };
-                draw_sphere(tip, (if draw > 0.90 { 0.020 } else { 0.015 }) * flick, None, tip_col);
-                draw_sphere(tip, (0.032 + draw * 0.020) * flick, None, Color::new(1.0, 0.44, 0.12, 0.42));
-                if draw > 0.45 {
-                    let rw = (w_mat * vec4(1.0, 0.0, 0.0, 0.0)).truncate().normalize_or_zero();
-                    let uw = (w_mat * vec4(0.0, 1.0, 0.0, 0.0)).truncate().normalize_or_zero();
-                    let gl = 0.028 + draw * 0.020;
-                    draw_line_3d(tip - rw * gl, tip + rw * gl, rgb(255, 212, 108));
-                    draw_line_3d(tip - uw * gl, tip + uw * gl, rgb(255, 180, 74));
+            draw_line_3d(str_top, nock, string_col);
+            draw_line_3d(nock, str_bot, string_col);
+            if draw > 0.28 {
+                if let Some(tip) = arrow_tip_w {
+                    let flick = 1.0 + (t * 38.0).sin() * 0.18;
+                    let tip_col = if draw > 0.90 { rgb(255, 240, 152) } else { rgb(255, 166, 56) };
+                    draw_sphere(tip, (if draw > 0.90 { 0.020 } else { 0.015 }) * flick, None, tip_col);
+                    draw_sphere(tip, (0.032 + draw * 0.020) * flick, None, Color::new(1.0, 0.44, 0.12, 0.42));
+                    if draw > 0.45 {
+                        let rw = (w_mat * vec4(1.0, 0.0, 0.0, 0.0)).truncate().normalize_or_zero();
+                        let uw = (w_mat * vec4(0.0, 1.0, 0.0, 0.0)).truncate().normalize_or_zero();
+                        let gl = 0.028 + draw * 0.020;
+                        draw_line_3d(tip - rw * gl, tip + rw * gl, rgb(255, 212, 108));
+                        draw_line_3d(tip - uw * gl, tip + uw * gl, rgb(255, 180, 74));
+                    }
                 }
                 // Parabolic trajectory dots + subtle ground landing ring preview!
                 let spd = lerp(min_spd, max_spd, draw);
@@ -724,40 +1151,9 @@ impl WeaponView3D {
                 }
             }
         }
-        if let Some((cp, charge)) = staff_crystal_world {
-            let tier_col = if charge > 0.80 {
-                Color::new(1.0, 0.86, 0.38, 0.94)
-            } else if charge > 0.42 {
-                Color::new(1.0, 0.56, 0.18, 0.84)
-            } else {
-                Color::new(1.0, 0.72, 0.28, 0.74)
-            };
-            let flick = 1.0 + (t * 28.0).sin() * 0.12;
-            draw_sphere(cp, (0.044 + charge * 0.028) * flick, None, Color::new(1.0, 0.52, 0.14, 0.28));
-            draw_sphere(cp, (0.026 + charge * 0.016) * flick, None, Color::new(1.0, 0.94, 0.68, 0.52));
-
-            // Counter-rotating arcane energy rings scaling with charge tier!
-            let rings = if charge > 0.80 { 3 } else if charge > 0.42 { 2 } else { 1 };
-            for ri in 0..rings {
-                let rad = 0.075 + ri as f32 * 0.028 + charge * 0.022;
-                let spin = t * (2.6 + charge * 5.0) * if ri % 2 == 0 { 1.0 } else { -1.2 };
-                let tilt = 0.55 + ri as f32 * 0.9;
-                let segs = 16usize;
-                for si in 0..segs {
-                    let a0 = si as f32 / segs as f32 * std::f32::consts::TAU + spin;
-                    let a1 = (si + 1) as f32 / segs as f32 * std::f32::consts::TAU + spin;
-                    let p0 = cp + vec3(a0.cos() * rad, a0.sin() * rad * tilt.cos(), a0.sin() * rad * tilt.sin());
-                    let p1 = cp + vec3(a1.cos() * rad, a1.sin() * rad * tilt.cos(), a1.sin() * rad * tilt.sin());
-                    draw_line_3d(p0, p1, tier_col);
-                }
-            }
-            // Swirling charge motes orbiting inward toward crystal!
-            for mi in 0..4 {
-                let ph = t * (3.2 + charge * 4.5) + mi as f32 * std::f32::consts::FRAC_PI_2;
-                let mr = 0.14 * (1.0 - ((t * 1.4 + mi as f32 * 0.25) % 1.0));
-                let mp = cp + vec3(ph.cos() * mr, (ph * 1.7).sin() * mr * 0.5, ph.sin() * mr);
-                draw_sphere(mp, 0.010 + charge * 0.006, None, rgb(255, 250, 228));
-            }
+        if let Some((cp, rh_w, lh_w, spell, charge, cstate, rflash)) = staff_crystal_world {
+            let fwd = (cam.to_macroquad_camera().target - cam.to_macroquad_camera().position).normalize_or_zero();
+            magic_vfx::draw_casting_circle(cp, fwd, rh_w, lh_w, spell, charge, cstate, rflash, t);
         }
 
         // Soft warm beacon halo on floating paper lanterns + hit flash beacon on struck targets.

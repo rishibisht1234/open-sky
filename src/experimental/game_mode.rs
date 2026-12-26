@@ -15,6 +15,7 @@ use crate::palette::{
 };
 use crate::projectiles::{ProjectileKind, ProjectileWorld};
 use crate::sound_fx::SoundFx;
+use crate::weapon_animation::WeaponAnimState;
 use crate::weapon_view3d::WeaponView3D;
 use crate::weapons::{WeaponAction, WeaponCategory, WeaponInventory};
 
@@ -158,6 +159,7 @@ pub struct ExperimentalState {
     pub combat: CombatState,
     pub magic: AbilityManager,
     pub projectiles: ProjectileWorld,
+    anim: WeaponAnimState,
     view3d: WeaponView3D,
     pub ads_ratio: f32,
     combo_streak: u32,
@@ -168,6 +170,7 @@ pub struct ExperimentalState {
     challenge_timer: f32,
     last_ability_tier: u8,
     popups: Vec<FloatingPopup>,
+    pending_world_blasts: Vec<(Vec3, f32, f32)>,
     pub status_note: &'static str,
     status_timer: f32,
 }
@@ -180,6 +183,7 @@ impl ExperimentalState {
             combat: CombatState::default(),
             magic: AbilityManager::default(),
             projectiles: ProjectileWorld::new(),
+            anim: WeaponAnimState::new(),
             view3d: WeaponView3D::new(),
             ads_ratio: 0.0,
             combo_streak: 0,
@@ -190,9 +194,14 @@ impl ExperimentalState {
             challenge_timer: 0.0,
             last_ability_tier: 0,
             popups: Vec::new(),
+            pending_world_blasts: Vec::new(),
             status_note: "Experimental Mode ready",
             status_timer: 0.0,
         }
+    }
+
+    pub fn drain_world_blasts(&mut self) -> Vec<(Vec3, f32, f32)> {
+        std::mem::take(&mut self.pending_world_blasts)
     }
 
     pub fn enter<F>(&mut self, terrain_height_at: F)
@@ -205,6 +214,7 @@ impl ExperimentalState {
         self.combat.spawn_range_targets(terrain_height_at);
         self.magic.reset_transient();
         self.projectiles.clear();
+        self.anim.reset(self.weapons.active().map(|s| s.category).unwrap_or(WeaponCategory::Gun));
         self.ads_ratio = 0.0;
         self.combo_streak = 0;
         self.combo_timer = 0.0;
@@ -213,6 +223,7 @@ impl ExperimentalState {
         self.challenge_timer = 0.0;
         self.last_ability_tier = 0;
         self.popups.clear();
+        self.pending_world_blasts.clear();
         self.status_note = "Range ready  |  T Challenge  |  X Reset  |  Barrels explode!";
         self.status_timer = 5.0;
     }
@@ -223,6 +234,7 @@ impl ExperimentalState {
         self.combat.reset_transient();
         self.magic.reset_transient();
         self.projectiles.clear();
+        self.anim.reset(self.weapons.active().map(|s| s.category).unwrap_or(WeaponCategory::Gun));
         self.ads_ratio = 0.0;
         self.combo_streak = 0;
         self.combo_timer = 0.0;
@@ -231,6 +243,7 @@ impl ExperimentalState {
         self.challenge_timer = 0.0;
         self.last_ability_tier = 0;
         self.popups.clear();
+        self.pending_world_blasts.clear();
         cam.fovy_deg = 56.0;
         self.status_timer = 0.0;
     }
@@ -286,16 +299,27 @@ impl ExperimentalState {
             }
         }
 
-        // Switch active ability (`Gust Pulse` <-> `Sun Bolt`) with Tab!
+        // Tab switches active spell (`Arcane Orb` <-> `Fireball`) when Magic is equipped,
+        // otherwise toggles `F` ability (`Gust Pulse` <-> `Sun Bolt`).
         if is_key_pressed(KeyCode::Tab) {
-            if let Some(ab) = self.magic.cycle_next() {
-                sfx.play_ui_switch();
-                self.status_note = if ab.id == "sun_bolt_stub" {
-                    "Ability: Sun Bolt  |  Hold F to Charge"
-                } else {
-                    "Ability: Gust Pulse  |  Hold F to Charge"
-                };
-                self.status_timer = 2.2;
+            if let Some(slot) = self.weapons.slots.get_mut(self.weapons.active_index) {
+                if let crate::weapons::WeaponData::Magic { state, .. } = &mut slot.data {
+                    state.spell_kind = state.spell_kind.next();
+                    sfx.play_ui_switch();
+                    self.status_note = match state.spell_kind {
+                        crate::weapons::MagicSpellKind::ArcaneOrb => "Spell: Arcane Orb  |  Hold LMB to Cast",
+                        crate::weapons::MagicSpellKind::Fireball => "Spell: Fireball  |  Hold LMB to Cast",
+                    };
+                    self.status_timer = 2.2;
+                } else if let Some(ab) = self.magic.cycle_next() {
+                    sfx.play_ui_switch();
+                    self.status_note = if ab.id == "sun_bolt_stub" {
+                        "Ability: Sun Bolt  |  Hold F to Charge"
+                    } else {
+                        "Ability: Gust Pulse  |  Hold F to Charge"
+                    };
+                    self.status_timer = 2.2;
+                }
             }
         }
 
@@ -391,7 +415,8 @@ impl ExperimentalState {
                     );
                     self.projectiles.spawn_shell_casing(muzzle - fwd * 0.25 + right * 0.05, right, fwd);
                     self.projectiles.spawn_muzzle_smoke(muzzle, fwd, 2);
-                    cam.add_recoil(lerp(0.014, 0.008, self.ads_ratio), ((get_time() as f32 * 97.0).sin()) * 0.003);
+                    self.anim.add_kick(0.045, 0.09);
+                    cam.add_recoil(lerp(0.016, 0.009, self.ads_ratio), ((get_time() as f32 * 97.0).sin()) * 0.003);
                     sfx.play_gun_fire();
                 }
                 WeaponAction::ReleaseArrow {
@@ -415,36 +440,68 @@ impl ExperimentalState {
                     sfx.play_bow_release(charge);
                 }
                 WeaponAction::CastSpell {
+                    spell,
                     speed,
                     damage,
                     charge,
                 } => {
-                    let origin = cam.position + fwd * 0.78 + right * lerp(0.16, 0.06, self.ads_ratio) - vec3(0.0, 0.06, 0.0);
+                    // Launch spell directly from the actual outstretched casting palm point!
+                    let pose = self.anim.sample_pose(&self.weapons, get_time() as f32);
+                    let mq = cam.to_macroquad_camera();
+                    let efwd = (mq.target - mq.position).normalize_or_zero();
+                    let eright = efwd.cross(mq.up).normalize_or_zero();
+                    let eup = eright.cross(efwd).normalize_or_zero();
+                    let origin = mq.position
+                        + eright * pose.cast_point_local.x
+                        + eup * pose.cast_point_local.y
+                        - efwd * pose.cast_point_local.z;
+                    let (pk, grav) = match spell {
+                        crate::weapons::MagicSpellKind::ArcaneOrb => (ProjectileKind::ArcaneOrb, 0.015),
+                        crate::weapons::MagicSpellKind::Fireball => (ProjectileKind::SpellOrb, 0.05),
+                    };
                     self.projectiles.spawn(
-                        ProjectileKind::SpellOrb,
+                        pk,
                         origin,
-                        fwd * speed,
-                        0.06,
-                        lerp(0.16, 0.38, charge),
+                        efwd * speed,
+                        grav,
+                        lerp(0.18, 0.40, charge),
                         damage,
                         charge,
                         4.5,
                     );
+                    self.anim.add_kick(0.035 + 0.025 * charge, 0.06);
                     cam.add_recoil(0.012 + 0.010 * charge, 0.0);
-                    sfx.play_magic_cast(charge);
-                    self.status_note = if charge > 0.80 {
-                        "Tier III Inferno Fireball!"
-                    } else if charge > 0.42 {
-                        "Tier II Fireball"
-                    } else {
-                        "Fireball"
+                    match spell {
+                        crate::weapons::MagicSpellKind::ArcaneOrb => sfx.play_arcane_cast(charge),
+                        crate::weapons::MagicSpellKind::Fireball => sfx.play_magic_cast(charge),
+                    }
+                    self.status_note = match (spell, charge > 0.80, charge > 0.42) {
+                        (crate::weapons::MagicSpellKind::ArcaneOrb, true, _) => "Tier III Arcane Orb!",
+                        (crate::weapons::MagicSpellKind::ArcaneOrb, _, true) => "Tier II Arcane Orb",
+                        (crate::weapons::MagicSpellKind::ArcaneOrb, _, _) => "Arcane Orb",
+                        (crate::weapons::MagicSpellKind::Fireball, true, _) => "Tier III Inferno Fireball!",
+                        (crate::weapons::MagicSpellKind::Fireball, _, true) => "Tier II Fireball",
+                        (crate::weapons::MagicSpellKind::Fireball, _, _) => "Fireball",
                     };
                     self.status_timer = 1.4;
                 }
                 WeaponAction::StartedReload => {
                     sfx.play_gun_reload();
                     self.status_note = "Reloading...";
-                    self.status_timer = 1.25;
+                    self.status_timer = 1.35;
+                }
+                WeaponAction::ReloadMagOut => {
+                    sfx.play_gun_mag_out();
+                }
+                WeaponAction::ReloadMagIn => {
+                    sfx.play_gun_mag_in();
+                }
+                WeaponAction::ReloadSlideRack => {
+                    sfx.play_gun_slide_rack();
+                }
+                WeaponAction::ReloadComplete => {
+                    self.status_note = "Reloaded!";
+                    self.status_timer = 0.85;
                 }
                 WeaponAction::OutOfAmmo => {
                     sfx.play_gun_empty();
@@ -453,6 +510,18 @@ impl ExperimentalState {
                 }
                 WeaponAction::BowDrawStarted => {
                     sfx.play_bow_draw();
+                }
+                WeaponAction::BowArrowNocked => {
+                    sfx.play_bow_nock();
+                }
+                WeaponAction::BowLimbCreak => {
+                    sfx.play_bow_creak();
+                }
+                WeaponAction::MagicPreparing => {
+                    sfx.play_bow_draw();
+                }
+                WeaponAction::MagicManifested => {
+                    sfx.play_magic_tier();
                 }
                 WeaponAction::MagicTierReached => {
                     sfx.play_magic_tier();
@@ -492,6 +561,7 @@ impl ExperimentalState {
                     (12.0 + cast.charge_ratio * 20.0) as usize,
                     0.82,
                 );
+                self.pending_world_blasts.push((burst_pos, max_r * 0.75, 0.55 + 0.45 * cast.charge_ratio));
                 let mut gust_hits = Vec::new();
                 for (ti, target) in self.combat.targets.iter().enumerate() {
                     if !target.active() {
@@ -502,7 +572,7 @@ impl ExperimentalState {
                         gust_hits.push((ti, center));
                     }
                 }
-                let mut pending_chain: Vec<(Vec3, f32, f32)> = Vec::new();
+                let mut pending_chain: Vec<(Vec3, f32, f32, crate::projectiles::ExplosionKind)> = Vec::new();
                 for (ti, center) in gust_hits {
                     let (broke, _) = self.combat.register_target_hit(
                         ti,
@@ -542,12 +612,15 @@ impl ExperimentalState {
         }
 
         // Advance projectiles, check swept hits, trigger fireball & chain-reaction barrel explosions!
-        let (hits, explosions) = self
+        let (hits, explosions, casing_bounced) = self
             .projectiles
             .update(dt, &self.combat.targets, terrain_height_at);
-        let mut pending_chain: Vec<(Vec3, f32, f32)> = explosions
+        if casing_bounced {
+            sfx.play_casing_clink();
+        }
+        let mut pending_chain: Vec<(Vec3, f32, f32, crate::projectiles::ExplosionKind)> = explosions
             .into_iter()
-            .map(|e| (e.pos, e.radius, e.power))
+            .map(|e| (e.pos, e.radius, e.power, e.kind))
             .collect();
 
         for hit in hits {
@@ -582,6 +655,7 @@ impl ExperimentalState {
         }
 
         self.combat.update(dt);
+        self.anim.update(dt, cam, &self.weapons, self.ads_ratio);
         if self.status_timer > 0.0 {
             self.status_timer = (self.status_timer - dt).max(0.0);
         }
@@ -600,18 +674,33 @@ impl ExperimentalState {
         });
     }
 
-    fn process_explosions(&mut self, mut queue: Vec<(Vec3, f32, f32)>, cam: &mut FirstPersonCamera, sfx: &SoundFx) {
+    fn process_explosions(
+        &mut self,
+        mut queue: Vec<(Vec3, f32, f32, crate::projectiles::ExplosionKind)>,
+        cam: &mut FirstPersonCamera,
+        sfx: &SoundFx,
+    ) {
+        use crate::projectiles::ExplosionKind;
         let mut chain_count = 0usize;
-        while let Some((exp_pos, exp_radius, exp_power)) = queue.pop() {
+        while let Some((exp_pos, exp_radius, exp_power, kind)) = queue.pop() {
             chain_count += 1;
             if chain_count > 6 {
                 break;
             }
-            sfx.play_explosion(exp_power);
+            match kind {
+                ExplosionKind::Magic => sfx.play_magic_explosion(exp_power),
+                _ => sfx.play_explosion(exp_power),
+            }
+            self.pending_world_blasts.push((exp_pos, exp_radius, exp_power));
             let dist = (cam.position - exp_pos).length();
-            let shake = (1.0 - (dist / 40.0)).clamp(0.0, 1.0) * (0.024 + 0.032 * exp_power);
+            let shake_mult = match kind {
+                ExplosionKind::Fire => 1.0,
+                ExplosionKind::Magic => 0.85,
+                ExplosionKind::Physical => 0.45,
+            };
+            let shake = (1.0 - (dist / 40.0)).clamp(0.0, 1.0) * (0.024 + 0.032 * exp_power) * shake_mult;
             if shake > 0.002 {
-                cam.add_recoil(shake, ((get_time() as f32 * 131.0).sin()) * shake * 0.45);
+                cam.add_shake(shake);
             }
             let mut splash_hits = Vec::new();
             for (ti, target) in self.combat.targets.iter().enumerate() {
@@ -640,7 +729,12 @@ impl ExperimentalState {
         }
     }
 
-    fn on_target_broken(&mut self, idx: usize, sfx: &SoundFx, chain_queue: &mut Vec<(Vec3, f32, f32)>) {
+    fn on_target_broken(
+        &mut self,
+        idx: usize,
+        sfx: &SoundFx,
+        chain_queue: &mut Vec<(Vec3, f32, f32, crate::projectiles::ExplosionKind)>,
+    ) {
         use crate::combat::TargetKind;
         self.combo_streak = self.combo_streak.saturating_add(1);
         let mult = self.combo_streak.min(5);
@@ -658,7 +752,7 @@ impl ExperimentalState {
             TargetKind::ExplosiveBarrel => {
                 // Big chain-reaction bomb blast!
                 self.projectiles.spawn_explosion(pos, 6.2, 1.0);
-                chain_queue.push((pos, 6.2, 1.0));
+                chain_queue.push((pos, 6.2, 1.0, crate::projectiles::ExplosionKind::Fire));
                 self.spawn_popup(pos + vec3(0.0, 0.8, 0.0), format!("BOOM! +{pts}"), rgb(255, 168, 72), 1.35);
                 self.status_note = "Barrel BOOM!";
             }
@@ -666,7 +760,8 @@ impl ExperimentalState {
                 self.weapons.add_reserve_ammo(18);
                 self.magic.energy = (self.magic.energy + 35.0).min(self.magic.max_energy);
                 self.combat.player_health.heal(15.0);
-                self.projectiles.spawn_burst(pos, rgb(244, 212, 118), 2.4, 18, 0.65);
+                self.projectiles.spawn_physical_impact(pos, 2.2, 0.85);
+                self.projectiles.spawn_burst(pos, rgb(244, 212, 118), 2.4, 14, 0.65);
                 sfx.play_target_break();
                 self.spawn_popup(pos + vec3(0.0, 0.6, 0.0), "+18 AMMO  +35 EN".to_owned(), rgb(156, 236, 184), 1.35);
                 self.status_note = "Supply Crate!  +18 ammo  +35 EN  +15 HP";
@@ -681,6 +776,7 @@ impl ExperimentalState {
             _ => {
                 self.weapons.add_reserve_ammo(10);
                 self.magic.energy = (self.magic.energy + 18.0).min(self.magic.max_energy);
+                self.projectiles.spawn_physical_impact(pos, 1.9, 0.75);
                 sfx.play_target_break();
                 self.spawn_popup(pos + vec3(0.0, 0.5, 0.0), format!("{} +{pts}", kind.label()), rgb(255, 236, 168), 1.15);
                 self.status_note = "Target down!  +10 ammo  +18 EN";
@@ -699,12 +795,13 @@ impl ExperimentalState {
         if !self.active {
             return;
         }
-        // Draw solid targets & viewmodel FIRST so soft smoke/fire FX never clip them in depth!
+        // Draw solid targets, matched articulated arms/hands & weapon FIRST so soft smoke/fire FX never clip them!
+        let pose = self.anim.sample_pose(&self.weapons, t);
         self.view3d.draw(
             cam,
             &self.weapons,
+            &pose,
             &self.combat.targets,
-            self.ads_ratio,
             sun_dir,
             t,
             pal,
@@ -749,7 +846,9 @@ impl ExperimentalState {
             }
         }
 
-        // 1. Dynamic soft crosshair + hit-marker X flash.
+        // 1. Dynamic soft crosshair + diegetic bow/magic charge arc + hit-marker X flash.
+        let magic_info = self.weapons.active_magic_info();
+        let bow_info = self.weapons.active_bow_info();
         if mode_3d {
             let cx = w * 0.5;
             let cy = h * 0.5;
@@ -761,9 +860,15 @@ impl ExperimentalState {
             } else {
                 lerp(6.0, 3.2, self.ads_ratio)
             };
+            let arcane_active = matches!(magic_info, Some((crate::weapons::MagicSpellKind::ArcaneOrb, _, _, _)));
+            let accent = if arcane_active {
+                rgb(112, 224, 255)
+            } else {
+                amber
+            };
             let col = with_alpha(
                 if self.magic.charging || w_charge > 0.72 {
-                    amber
+                    accent
                 } else {
                     rgb(252, 250, 244)
                 },
@@ -775,6 +880,31 @@ impl ExperimentalState {
             draw_line(cx + gap, cy, cx + gap + 5.0, cy, 1.5, col);
             draw_line(cx, cy - gap - 5.0, cx, cy - gap, 1.5, col);
             draw_line(cx, cy + gap, cx, cy + gap + 5.0, 1.5, col);
+
+            // Subtle diegetic radial progress arc for bow draw or magic casting charge.
+            let arc_prog = if let Some((_, _, r, _)) = magic_info {
+                if r > 0.02 { Some((r, accent)) } else { None }
+            } else if let Some((st, r)) = bow_info {
+                if st > 0 && r > 0.02 { Some((r, amber)) } else { None }
+            } else {
+                None
+            };
+            if let Some((prog, acol)) = arc_prog {
+                let rad = 22.0;
+                let segs = 28usize;
+                // Soft backdrop ring.
+                for i in 0..segs {
+                    let a0 = -std::f32::consts::FRAC_PI_2 + i as f32 / segs as f32 * std::f32::consts::TAU;
+                    let a1 = -std::f32::consts::FRAC_PI_2 + (i + 1) as f32 / segs as f32 * std::f32::consts::TAU;
+                    draw_line(cx + a0.cos() * rad, cy + a0.sin() * rad, cx + a1.cos() * rad, cy + a1.sin() * rad, 1.6, with_alpha(rgb(255, 255, 255), 0.16));
+                }
+                let filled = ((segs as f32) * prog).ceil() as usize;
+                for i in 0..filled.min(segs) {
+                    let a0 = -std::f32::consts::FRAC_PI_2 + i as f32 / segs as f32 * std::f32::consts::TAU;
+                    let a1 = -std::f32::consts::FRAC_PI_2 + (i + 1) as f32 / segs as f32 * std::f32::consts::TAU;
+                    draw_line(cx + a0.cos() * rad, cy + a0.sin() * rad, cx + a1.cos() * rad, cy + a1.sin() * rad, 2.2, with_alpha(acol, 0.90));
+                }
+            }
 
             if self.combat.hit_marker_timer > 0.0 {
                 let a = (self.combat.hit_marker_timer / 0.22).clamp(0.0, 1.0);
@@ -788,6 +918,8 @@ impl ExperimentalState {
         // 2. Compact top-left control hint badge + optional live Timed Challenge pill.
         let status = if !mode_3d {
             "Experimental  |  Press V for 3D  |  1-3 / Wheel  |  T Challenge  |  X Reset  |  G Zen"
+        } else if cursor_grabbed && magic_info.is_some() {
+            "Hold LMB Cast  |  Tab Spell  |  RMB Focus  |  Wheel / 1-3  |  F Ability  |  M Mute  |  G Zen"
         } else if cursor_grabbed {
             "LMB Fire  |  RMB Aim  |  R Reload  |  Wheel / 1-3  |  Tab / F  |  T Challenge  |  X Reset  |  M Mute  |  G Zen"
         } else {
@@ -869,7 +1001,16 @@ impl ExperimentalState {
 
             let key_lbl = format!("[{}] {}", i + 1, slot.category.label());
             draw_text(&key_lbl, sx + 10.0, sy + 16.0, 12.0, sub_fg);
-            draw_text(slot.name, sx + 10.0, sy + 33.0, 14.0, fg);
+            let display_name = if selected {
+                if let Some((spell, _, _, _)) = magic_info {
+                    spell.label()
+                } else {
+                    slot.name
+                }
+            } else {
+                slot.name
+            };
+            draw_text(display_name, sx + 10.0, sy + 33.0, 14.0, fg);
 
             if selected {
                 let bx = sx + 10.0;
@@ -885,6 +1026,36 @@ impl ExperimentalState {
                     if reloading {
                         draw_capsule(bx, sy + 39.0, bw, 4.0, with_alpha(rgb(40, 28, 16), 0.28));
                         draw_capsule(bx, sy + 39.0, (bw * prog).max(3.0), 4.0, rgb(42, 30, 18));
+                    }
+                } else if let Some((stage, prog)) = bow_info {
+                    if stage > 0 {
+                        let st_lbl = match stage {
+                            1 => "Prep",
+                            2 => "Nock",
+                            3 => "Draw",
+                            _ => "Full!",
+                        };
+                        let td = measure_text(st_lbl, None, 11, 1.0);
+                        draw_text(st_lbl, sx + slot_w - td.width - 10.0, sy + 16.0, 11.0, sub_fg);
+                        draw_capsule(bx, sy + 39.0, bw, 4.0, with_alpha(rgb(40, 28, 16), 0.28));
+                        draw_capsule(bx, sy + 39.0, (bw * prog).max(3.0), 4.0, rgb(42, 30, 18));
+                    }
+                } else if let Some((spell, cstate, prog, tier)) = magic_info {
+                    let phase_lbl = match tier {
+                        3 => "Tier III",
+                        2 => "Tier II",
+                        1 if prog > 0.14 => "Tier I",
+                        _ => cstate.label(),
+                    };
+                    let td = measure_text(phase_lbl, None, 11, 1.0);
+                    draw_text(phase_lbl, sx + slot_w - td.width - 10.0, sy + 16.0, 11.0, sub_fg);
+                    if prog > 0.01 {
+                        let bar_col = match spell {
+                            crate::weapons::MagicSpellKind::ArcaneOrb => rgb(28, 118, 196),
+                            crate::weapons::MagicSpellKind::Fireball => rgb(156, 56, 22),
+                        };
+                        draw_capsule(bx, sy + 39.0, bw, 4.0, with_alpha(rgb(40, 28, 16), 0.28));
+                        draw_capsule(bx, sy + 39.0, (bw * prog).max(3.0), 4.0, bar_col);
                     }
                 } else if w_charge > 0.01 {
                     draw_capsule(bx, sy + 39.0, bw, 4.0, with_alpha(rgb(40, 28, 16), 0.28));

@@ -26,6 +26,7 @@ uniform mat4 Projection;
 uniform vec3 u_cam_pos;
 uniform float u_time;
 uniform float u_wind;
+uniform vec4 u_blast_wave;
 
 void main() {
     float ht = texcoord.x;
@@ -44,6 +45,19 @@ void main() {
     wp.x += sway * bend * 0.92;
     wp.z -= sway * bend * 0.42;
     wp.y -= abs(sway) * bend * 0.14;
+
+    // Outward radial blast shockwave bend from nearby explosions!
+    if (u_blast_wave.w > 0.01) {
+        vec2 bv = wp.xz - u_blast_wave.xy;
+        float bd = length(bv);
+        float front = u_blast_wave.z * 14.0;
+        float env = exp(-pow((bd - front) * 0.45, 2.0)) * exp(-u_blast_wave.z * 1.85);
+        float push = env * u_blast_wave.w * bend * 0.92;
+        vec2 bdir = bd > 0.01 ? (bv / bd) : vec2(1.0, 0.0);
+        wp.x += bdir.x * push;
+        wp.z += bdir.y * push;
+        wp.y -= push * 0.34;
+    }
 
     // Gentle distance sink so outer blades melt invisibly into rolling green hills.
     float shrink = 1.0 - smoothstep(54.0, 88.0, dist);
@@ -117,6 +131,7 @@ uniform mat4 Projection;
 uniform vec3 u_cam_pos;
 uniform float u_time;
 uniform float u_wind;
+uniform vec4 u_blast_wave;
 
 void main() {
     float ht = texcoord.x;
@@ -129,6 +144,18 @@ void main() {
     float sway = (gust * 0.24 + 0.08 + bob * 0.08) * u_wind;
     wp.x += sway * ht;
     wp.z -= sway * ht * 0.45;
+
+    if (u_blast_wave.w > 0.01) {
+        vec2 bv = wp.xz - u_blast_wave.xy;
+        float bd = length(bv);
+        float front = u_blast_wave.z * 14.0;
+        float env = exp(-pow((bd - front) * 0.45, 2.0)) * exp(-u_blast_wave.z * 1.85);
+        float push = env * u_blast_wave.w * ht * 0.72;
+        vec2 bdir = bd > 0.01 ? (bv / bd) : vec2(1.0, 0.0);
+        wp.x += bdir.x * push;
+        wp.z += bdir.y * push;
+        wp.y -= push * 0.28;
+    }
 
     float dist = length(wp - u_cam_pos);
     float shrink = 1.0 - smoothstep(58.0, 96.0, dist);
@@ -219,6 +246,7 @@ pub struct Foliage3D {
     grass_mat: Option<Material>,
     flower_mat: Option<Material>,
     rock_mat: Option<Material>,
+    blast_wave: Vec4, // (x, z, age, strength)
 }
 
 fn color_to_vec4(c: Color) -> Vec4 {
@@ -650,6 +678,7 @@ impl Foliage3D {
                     UniformDesc::new("u_daylight", UniformType::Float1),
                     UniformDesc::new("u_time", UniformType::Float1),
                     UniformDesc::new("u_wind", UniformType::Float1),
+                    UniformDesc::new("u_blast_wave", UniformType::Float4),
                 ],
                 ..Default::default()
             },
@@ -680,6 +709,7 @@ impl Foliage3D {
                     UniformDesc::new("u_daylight", UniformType::Float1),
                     UniformDesc::new("u_time", UniformType::Float1),
                     UniformDesc::new("u_wind", UniformType::Float1),
+                    UniformDesc::new("u_blast_wave", UniformType::Float4),
                 ],
                 ..Default::default()
             },
@@ -729,6 +759,20 @@ impl Foliage3D {
             grass_mat,
             flower_mat,
             rock_mat,
+            blast_wave: Vec4::ZERO,
+        }
+    }
+
+    pub fn trigger_blast_wave(&mut self, pos: Vec3, strength: f32) {
+        self.blast_wave = vec4(pos.x, pos.z, 0.0, strength.clamp(0.0, 1.5));
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        if self.blast_wave.w > 0.001 {
+            self.blast_wave.z += dt;
+            if self.blast_wave.z > 1.8 {
+                self.blast_wave = Vec4::ZERO;
+            }
         }
     }
 
@@ -755,6 +799,7 @@ impl Foliage3D {
             mat.set_uniform("u_daylight", pal.daylight);
             mat.set_uniform("u_time", t);
             mat.set_uniform("u_wind", wind_strength);
+            mat.set_uniform("u_blast_wave", self.blast_wave);
             gl_use_material(mat);
             for chunk in &self.grass_chunks {
                 let to_c = chunk.center - cam.position;
@@ -781,6 +826,7 @@ impl Foliage3D {
             mat.set_uniform("u_daylight", pal.daylight);
             mat.set_uniform("u_time", t);
             mat.set_uniform("u_wind", wind_strength);
+            mat.set_uniform("u_blast_wave", self.blast_wave);
             gl_use_material(mat);
             for batch in &self.flower_batches {
                 draw_mesh(batch);

@@ -17,6 +17,11 @@ pub struct FirstPersonCamera {
     pub drag_sensitivity: f32,
     pub cursor_grabbed: bool,
     pub fovy_deg: f32,
+    impulse_pitch: f32,
+    impulse_yaw: f32,
+    impulse_roll: f32,
+    shake_mag: f32,
+    shake_phase: f32,
     skip_delta_frames: u8,
     last_drag_pos: Option<Vec2>,
 }
@@ -41,6 +46,11 @@ impl FirstPersonCamera {
             drag_sensitivity: 0.0044,
             cursor_grabbed: false,
             fovy_deg: 56.0,
+            impulse_pitch: 0.0,
+            impulse_yaw: 0.0,
+            impulse_roll: 0.0,
+            shake_mag: 0.0,
+            shake_phase: 0.0,
             skip_delta_frames: 0,
             last_drag_pos: None,
         }
@@ -98,14 +108,17 @@ impl FirstPersonCamera {
         (is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)) && h_speed > 1.0
     }
 
-    /// Applies a subtle punchy recoil impulse in radians (pitch upward, yaw slight side kick).
+    /// Applies a temporary decaying recoil impulse in radians WITHOUT permanently shifting
+    /// mouse-look `yaw`, `pitch`, `target_yaw`, or `target_pitch`.
     pub fn add_recoil(&mut self, pitch_kick: f32, yaw_kick: f32) {
-        let max_pitch = 85.0_f32.to_radians();
-        self.pitch = (self.pitch + pitch_kick).clamp(-max_pitch, max_pitch);
-        self.yaw += yaw_kick;
-        // Let target follow lightly so recovery feels natural and non-nauseating.
-        self.target_pitch = (self.target_pitch + pitch_kick * 0.25).clamp(-max_pitch, max_pitch);
-        self.target_yaw += yaw_kick * 0.25;
+        self.impulse_pitch = (self.impulse_pitch + pitch_kick).clamp(-0.18, 0.18);
+        self.impulse_yaw = (self.impulse_yaw + yaw_kick).clamp(-0.14, 0.14);
+        self.impulse_roll = (self.impulse_roll + yaw_kick * 0.65).clamp(-0.08, 0.08);
+    }
+
+    /// Triggers a brief distance-attenuated explosion/impact camera shake that decays smoothly.
+    pub fn add_shake(&mut self, amount: f32) {
+        self.shake_mag = (self.shake_mag + amount).min(0.09);
     }
 
     /// Smoothly eases field of view for precision ADS zoom.
@@ -179,6 +192,17 @@ impl FirstPersonCamera {
         self.yaw += (self.target_yaw - self.yaw) * rot_blend;
         self.pitch += (self.target_pitch - self.pitch) * rot_blend;
 
+        // Smooth exponential decay on temporary recoil impulses & explosion shake.
+        let imp_decay = (-11.5 * dt).exp();
+        self.impulse_pitch *= imp_decay;
+        self.impulse_yaw *= imp_decay;
+        self.impulse_roll *= imp_decay;
+        self.shake_phase += dt * 46.0;
+        self.shake_mag *= (-7.5 * dt).exp();
+        if self.shake_mag < 0.0005 {
+            self.shake_mag = 0.0;
+        }
+
         // 2. Smooth WASD + Space/Ctrl + Shift movement.
         let mut wish_xz = Vec3::ZERO;
         let fwd = self.forward_xz();
@@ -246,10 +270,20 @@ impl FirstPersonCamera {
     }
 
     pub fn to_macroquad_camera(&self) -> Camera3D {
+        let max_pitch = 85.0_f32.to_radians();
+        let shake_p = self.shake_phase.sin() * self.shake_mag * 0.45;
+        let shake_y = (self.shake_phase * 1.37).cos() * self.shake_mag * 0.35;
+        let eff_yaw = self.yaw + self.impulse_yaw + shake_y;
+        let eff_pitch = (self.pitch + self.impulse_pitch + shake_p).clamp(-max_pitch, max_pitch);
+        let cp = eff_pitch.cos();
+        let eff_fwd = vec3(eff_yaw.cos() * cp, eff_pitch.sin(), eff_yaw.sin() * cp).normalize_or_zero();
+        let roll_off = self.impulse_roll.sin();
+        let right = eff_fwd.cross(Vec3::Y).normalize_or_zero();
+        let eff_up = (Vec3::Y + right * roll_off * 0.35).normalize_or_zero();
         Camera3D {
-            position: self.position,
-            target: self.position + self.forward(),
-            up: Vec3::Y,
+            position: self.position + right * (shake_y * 0.65) + Vec3::Y * (shake_p * 0.55),
+            target: self.position + eff_fwd,
+            up: eff_up,
             fovy: self.fovy_deg.to_radians(),
             aspect: None,
             projection: Projection::Perspective,

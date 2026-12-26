@@ -37,10 +37,10 @@ A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with *
 | Input | Action |
 | --- | --- |
 | **`1` / `2` / `3` / `Q` / Scroll wheel** | Switch **Field Sidearm (Gun)**, **Meadow Recurve (Bow)**, and **Sky Conduit (Magic)** |
-| **Left-click** *(hold for cadence / draw / charge)* | Fire gun, draw & release arrow, or charge & cast tiered sky orb |
+| **Left-click** *(hold for cadence / draw / charge)* | Fire sidearm (with blowback & casing eject), 5-stage bow draw & release, or 6-state dual-hand magic cast |
 | **Right-click** *(hold)* | Precision **ADS aim & smooth FOV zoom** |
-| **`R`** | Reload firearm *(breaking targets also refills `+10` ammo & `+20` EN)* |
-| **`Tab`** | Toggle active ability between **Gust Pulse** and **Sun Bolt** |
+| **`R`** | Staged reload *(eject mag -> seat fresh mag -> rack slide; breaking targets also refills ammo & EN)* |
+| **`Tab`** | Toggle **Arcane Orb ↔ Fireball** (on Magic), or **Gust Pulse ↔ Sun Bolt** (on Gun/Bow) |
 | **`F`** *(hold & release)* | Charge and cast the active ability |
 | **`T`** | Start / cancel the **45s Timed Range Challenge** (tracks Score, Streak & Best) |
 | **`X`** | Reset all targets, barrels, sky lanterns & supply crates immediately |
@@ -94,12 +94,14 @@ src/
 
   experimental/
     game_mode.rs          # Independent ExperienceMode (Zen/Experimental), Challenge (T), HUD & popups
-    weapons.rs            # Playable Gun, Bow & Magic weapon definitions, reload & charge logic
-    weapon_view3d.rs      # Camera-relative 3D weapon viewmodels & 6 interactive meadow target types
+    weapons.rs            # Gun, Bow & Magic definitions, reload stages, 6-state casting & spell kinds
+    weapon_animation.rs   # First-person dual-arm/hand procedural animation & reload/draw/cast poses
+    weapon_view3d.rs      # Articulated sleeves/hands, sidearm, flexing recurve bow & 6 target types
     combat.rs             # Bullseyes, Sliders, Lanterns, Barrels, Crates, Dummies & hit detection
     magic.rs              # Chargeable ability tiers (Gust Pulse / Sun Bolt) & energy regen
-    projectiles.rs        # GLSL ES 1.00 fireball/ribbon/smoke VFX, explosions, shells & fire arrows
-    sound_fx.rs           # Procedural pure-Rust WAV sound synthesizer (weapons, boom, UI, targets)
+    magic_vfx.rs          # Rotating geometric/runic 3D casting circles & dual-hand energy streams
+    projectiles.rs        # GLSL ES 1.00 fire/arcane/physical layered blasts, ribbons, debris & ground glow
+    sound_fx.rs           # Procedural pure-Rust WAV SFX (gun stages, bow creak/nock, arcane/fire casts)
 
   legacy2d/
     sky.rs                # Original 2D sky (fallback)

@@ -56,8 +56,11 @@ void main() {
         float edge = clamp(across + wave, 0.0, 1.0);
         float core = pow(clamp(1.0 - edge, 0.0, 1.0), 1.25);
         float fade_tail = pow(clamp(1.0 - along, 0.0, 1.0), 1.05);
-        vec3 col = mix(vec3(0.98, 0.28, 0.05), v_color.rgb, clamp(1.0 - along * 0.45, 0.0, 1.0));
-        col = mix(col, vec3(1.0, 0.96, 0.72), pow(clamp(1.0 - edge, 0.0, 1.0), 2.3) * (1.0 - along * 0.48));
+        float is_warm = clamp((v_color.r - v_color.b) * 1.4, 0.0, 1.0);
+        vec3 warm_rim = mix(vec3(0.98, 0.28, 0.05), v_color.rgb, clamp(1.0 - along * 0.45, 0.0, 1.0));
+        vec3 cool_rim = mix(v_color.rgb * vec3(0.68, 0.52, 1.15), v_color.rgb, clamp(1.0 - along * 0.40, 0.0, 1.0));
+        vec3 col = mix(cool_rim, warm_rim, is_warm);
+        col = mix(col, mix(vec3(0.92, 0.99, 1.0), vec3(1.0, 0.96, 0.72), is_warm), pow(clamp(1.0 - edge, 0.0, 1.0), 2.3) * (1.0 - along * 0.48));
         float alpha = clamp(core * fade_tail * v_color.a * 1.18, 0.0, 1.0);
         if (alpha < 0.04) discard;
         gl_FragColor = vec4(col, alpha);
@@ -72,12 +75,15 @@ void main() {
         float edge = clamp(r - lick * r, 0.0, 1.25);
         float soft = pow(clamp(1.0 - edge, 0.0, 1.0), 1.45);
         float hot = pow(clamp(1.0 - edge * 1.42, 0.0, 1.0), 2.2);
-        vec3 rim_col = mix(vec3(0.96, 0.22, 0.04), v_color.rgb, 0.45);
-        vec3 mid_col = mix(v_color.rgb, vec3(1.0, 0.86, 0.28), 0.34);
-        vec3 col = mix(rim_col, mid_col, smoothstep(0.0, 0.58, soft));
-        col = mix(col, vec3(1.0, 0.98, 0.84), hot * 0.98);
-        float alpha = clamp(soft * v_color.a * 1.42, 0.0, 1.0);
-        if (alpha < 0.04) discard;
+        float is_warm = clamp((v_color.r - v_color.b) * 1.4, 0.0, 1.0);
+        vec3 rim_col = mix(v_color.rgb * vec3(0.54, 0.36, 1.18), mix(vec3(0.96, 0.22, 0.04), v_color.rgb, 0.45), is_warm);
+        vec3 mid_col = mix(mix(v_color.rgb, vec3(0.32, 0.86, 1.0), 0.38), mix(v_color.rgb, vec3(1.0, 0.86, 0.28), 0.34), is_warm);
+        vec3 core_col = mix(vec3(0.92, 0.99, 1.0), vec3(1.0, 0.98, 0.84), is_warm);
+        vec3 col = mix(rim_col, mid_col, smoothstep(0.0, 0.56, soft));
+        col = mix(col, core_col, hot * 0.96);
+        float rim_fade = smoothstep(0.0, 0.22, 1.0 - edge);
+        float alpha = clamp(soft * v_color.a * 1.48 * rim_fade, 0.0, 1.0);
+        if (alpha < 0.05) discard;
         gl_FragColor = vec4(col, alpha);
     }
 }
@@ -87,6 +93,7 @@ void main() {
 pub enum ProjectileKind {
     Bullet,
     Arrow,
+    ArcaneOrb,
     SpellOrb,
     SunBolt,
 }
@@ -96,7 +103,7 @@ impl ProjectileKind {
         match self {
             ProjectileKind::Bullet => DamageKind::Ballistic,
             ProjectileKind::Arrow => DamageKind::Arrow,
-            ProjectileKind::SpellOrb | ProjectileKind::SunBolt => DamageKind::Magic,
+            ProjectileKind::ArcaneOrb | ProjectileKind::SpellOrb | ProjectileKind::SunBolt => DamageKind::Magic,
         }
     }
 }
@@ -130,11 +137,19 @@ pub struct ImpactHit {
     pub strong: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExplosionKind {
+    Fire,
+    Magic,
+    Physical,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ExplosionEvent {
     pub pos: Vec3,
     pub radius: f32,
     pub power: f32,
+    pub kind: ExplosionKind,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -145,6 +160,36 @@ struct ImpactRing {
     max_radius: f32,
     color: Color,
     tilted: bool,
+    hex: bool,
+    spin: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GroundGlow {
+    pos: Vec3,
+    age: f32,
+    max_age: f32,
+    radius: f32,
+    color: Color,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BlastFlash {
+    pos: Vec3,
+    age: f32,
+    max_age: f32,
+    radius: f32,
+    color: Color,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DebrisFrag {
+    pos: Vec3,
+    vel: Vec3,
+    age: f32,
+    max_age: f32,
+    len: f32,
+    color: Color,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -191,6 +236,9 @@ pub struct ProjectileWorld {
     pub items: Vec<Projectile>,
     rings: Vec<ImpactRing>,
     blasts: Vec<BlastDome>,
+    flashes: Vec<BlastFlash>,
+    ground_glows: Vec<GroundGlow>,
+    debris: Vec<DebrisFrag>,
     sparks: Vec<Spark>,
     casings: Vec<ShellCasing>,
     smoke: Vec<SmokePuff>,
@@ -198,6 +246,31 @@ pub struct ProjectileWorld {
     fx_mat: Option<Material>,
     fx_verts: Vec<Vertex>,
     fx_inds: Vec<u16>,
+}
+
+fn push_ground_disc(
+    verts: &mut Vec<Vertex>,
+    inds: &mut Vec<u16>,
+    center: Vec3,
+    radius: f32,
+    col: Color,
+) {
+    if verts.len() + 4 > 2800 {
+        return;
+    }
+    let b = verts.len() as u16;
+    let n = vec4(0.0, 0.0, 0.0, 0.0);
+    let y = center.y;
+    let mut v0 = Vertex::new(center.x - radius, y, center.z - radius, 0.0, 0.0, col);
+    let mut v1 = Vertex::new(center.x + radius, y, center.z - radius, 1.0, 0.0, col);
+    let mut v2 = Vertex::new(center.x + radius, y, center.z + radius, 1.0, 1.0, col);
+    let mut v3 = Vertex::new(center.x - radius, y, center.z + radius, 0.0, 1.0, col);
+    v0.normal = n;
+    v1.normal = n;
+    v2.normal = n;
+    v3.normal = n;
+    verts.extend_from_slice(&[v0, v1, v2, v3]);
+    inds.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
 }
 
 fn push_billboard(
@@ -210,7 +283,7 @@ fn push_billboard(
     col: Color,
     mode: f32,
 ) {
-    if verts.len() + 4 > 4000 {
+    if verts.len() + 4 > 2800 {
         return;
     }
     let b = verts.len() as u16;
@@ -237,7 +310,7 @@ fn push_ribbon(
     head_width: f32,
     col: Color,
 ) {
-    if points.len() < 2 || verts.len() + points.len() * 2 > 4000 {
+    if points.len() < 2 || verts.len() + points.len() * 2 > 2800 {
         return;
     }
     let base = verts.len() as u16;
@@ -303,6 +376,9 @@ impl ProjectileWorld {
             items: Vec::new(),
             rings: Vec::new(),
             blasts: Vec::new(),
+            flashes: Vec::new(),
+            ground_glows: Vec::new(),
+            debris: Vec::new(),
             sparks: Vec::new(),
             casings: Vec::new(),
             smoke: Vec::new(),
@@ -421,6 +497,8 @@ impl ProjectileWorld {
             max_radius,
             color,
             tilted: false,
+            hex: false,
+            spin: 0.0,
         });
         if max_radius >= 2.2 {
             self.rings.push(ImpactRing {
@@ -430,6 +508,8 @@ impl ProjectileWorld {
                 max_radius: max_radius * 0.65,
                 color: rgb(255, 250, 224),
                 tilted: false,
+                hex: false,
+                spin: 0.0,
             });
         }
         for _ in 0..spark_count {
@@ -449,17 +529,96 @@ impl ProjectileWorld {
         }
     }
 
-    /// Dramatic bomb-like fireball detonation: blazing core + blooming flame lobes +
-    /// billowing dark smoke clouds + triple shockwave rings + fiery velocity-streaked embers!
+    /// Physical impact burst: crisp dust puff, directional stone/earth fragments & shockwave ring.
+    pub fn spawn_physical_impact(&mut self, pos: Vec3, max_radius: f32, power: f32) {
+        let p = power.clamp(0.1, 1.0);
+        self.flashes.push(BlastFlash {
+            pos: pos + vec3(0.0, 0.10, 0.0),
+            age: 0.0,
+            max_age: 0.10,
+            radius: lerp(0.55, 1.15, p),
+            color: Color::new(1.0, 0.94, 0.78, 0.85),
+        });
+        self.rings.push(ImpactRing {
+            pos: pos + vec3(0.0, 0.03, 0.0),
+            age: 0.0,
+            max_age: 0.42,
+            max_radius: max_radius * 1.18,
+            color: rgb(226, 206, 174),
+            tilted: false,
+            hex: false,
+            spin: 0.0,
+        });
+        let frag_n = (8.0 + p * 12.0) as usize;
+        for _ in 0..frag_n {
+            let a = self.next_rand() * std::f32::consts::TAU;
+            let elev = lerp(0.25, 1.15, self.next_rand());
+            let spd = lerp(2.8, 5.2 + p * 3.8, self.next_rand());
+            let ma = lerp(0.38, 0.78, self.next_rand());
+            let len = lerp(0.08, 0.18, self.next_rand());
+            let tone = self.next_rand();
+            let col = if tone > 0.55 {
+                rgb(168, 146, 114)
+            } else if tone > 0.25 {
+                rgb(122, 108, 86)
+            } else {
+                rgb(218, 202, 172)
+            };
+            self.debris.push(DebrisFrag {
+                pos: pos + vec3(0.0, 0.08, 0.0),
+                vel: vec3(a.cos() * spd, elev * spd * 0.85, a.sin() * spd),
+                age: 0.0,
+                max_age: ma,
+                len,
+                color: col,
+            });
+        }
+        self.spawn_tinted_smoke(
+            pos + vec3(0.0, 0.22, 0.0),
+            Vec3::Y * 0.9,
+            (5.0 + p * 5.0) as usize,
+            Color::new(0.80, 0.71, 0.56, 0.54),
+            lerp(0.32, 0.52, p),
+            lerp(0.62, 0.95, p),
+        );
+    }
+
+    /// Dramatic layered explosion dispatcher covering Fire, Magic (Arcane), and Physical impacts.
+    pub fn spawn_layered_explosion(&mut self, kind: ExplosionKind, pos: Vec3, max_radius: f32, power: f32) {
+        match kind {
+            ExplosionKind::Fire => self.spawn_explosion(pos, max_radius, power),
+            ExplosionKind::Magic => self.spawn_magic_explosion(pos, max_radius, power),
+            ExplosionKind::Physical => self.spawn_physical_impact(pos, max_radius, power),
+        }
+    }
+
+    /// Dramatic bomb-like fireball detonation: white-hot flash + ground illumination +
+    /// blooming flame lobes + billowing dark smoke clouds + triple shockwave rings + fiery embers & fragments!
     pub fn spawn_explosion(&mut self, pos: Vec3, max_radius: f32, power: f32) {
         let p = power.clamp(0.0, 1.0);
-        // Back-to-front layered organic fireball blast blooms.
+        // Phase 1: Brief white-hot impact flash & warm ground illumination bloom.
+        self.flashes.push(BlastFlash {
+            pos: pos + vec3(0.0, 0.35, 0.0),
+            age: 0.0,
+            max_age: 0.13,
+            radius: max_radius * 0.92,
+            color: Color::new(1.0, 0.98, 0.86, 1.0),
+        });
+        self.ground_glows.push(GroundGlow {
+            pos: pos + vec3(0.0, 0.08, 0.0),
+            age: 0.0,
+            max_age: 0.95,
+            radius: max_radius * 1.48,
+            color: Color::new(1.0, 0.54, 0.14, 0.54),
+        });
+
+        // Phase 2: Back-to-front layered organic fireball blast blooms.
         self.blasts.push(BlastDome {
             pos: pos + vec3(0.0, 0.38, 0.0),
             age: 0.0,
-            max_age: 0.82,
+            max_age: 0.84,
             max_radius: max_radius * 1.08,
-            color: Color::new(0.98, 0.28, 0.06, 0.78),
+            color: Color::new(0.98, 0.28, 0.06, 0.80),
             layer_bias: 0.02,
         });
         for i in 0..4 {
@@ -472,7 +631,7 @@ impl ProjectileWorld {
                 age: 0.0,
                 max_age: ma,
                 max_radius: mr,
-                color: Color::new(1.0, 0.56, 0.12, 0.90),
+                color: Color::new(1.0, 0.56, 0.12, 0.92),
                 layer_bias: 0.08 + i as f32 * 0.02,
             });
         }
@@ -485,31 +644,58 @@ impl ProjectileWorld {
             layer_bias: 0.22,
         });
 
-        // Triple concentric shockwave rings.
+        // Phase 3 & 4: Triple concentric shockwave rings + directional stone/char fragments.
         self.rings.push(ImpactRing {
             pos,
             age: 0.0,
-            max_age: 0.78,
-            max_radius: max_radius * 1.48,
+            max_age: 0.82,
+            max_radius: max_radius * 1.56,
             color: rgb(255, 192, 86),
             tilted: false,
+            hex: false,
+            spin: 0.0,
         });
         self.rings.push(ImpactRing {
             pos: pos + vec3(0.0, 0.12, 0.0),
             age: 0.0,
             max_age: 0.48,
-            max_radius: max_radius * 0.95,
+            max_radius: max_radius * 0.98,
             color: rgb(255, 248, 212),
             tilted: false,
+            hex: false,
+            spin: 0.0,
         });
         self.rings.push(ImpactRing {
             pos: pos + vec3(0.0, 0.42, 0.0),
             age: 0.0,
-            max_age: 0.64,
-            max_radius: max_radius * 1.12,
+            max_age: 0.66,
+            max_radius: max_radius * 1.15,
             color: rgb(255, 128, 48),
             tilted: true,
+            hex: false,
+            spin: 0.0,
         });
+
+        for _ in 0..(10 + (p * 8.0) as usize) {
+            let a = self.next_rand() * std::f32::consts::TAU;
+            let elev = lerp(0.30, 1.25, self.next_rand());
+            let spd = lerp(4.2, max_radius * 2.8, self.next_rand());
+            let ma = lerp(0.45, 0.95, self.next_rand());
+            let len = lerp(0.10, 0.24, self.next_rand());
+            let col = if self.next_rand() > 0.45 {
+                rgb(92, 68, 52)
+            } else {
+                rgb(255, 146, 52)
+            };
+            self.debris.push(DebrisFrag {
+                pos: pos + vec3(0.0, 0.18, 0.0),
+                vel: vec3(a.cos() * spd, elev * spd * 0.78, a.sin() * spd),
+                age: 0.0,
+                max_age: ma,
+                len,
+                color: col,
+            });
+        }
 
         // Dense fiery ember shower arcing outward.
         let spark_count = (26.0 + p * 24.0) as usize;
@@ -537,7 +723,7 @@ impl ProjectileWorld {
             });
         }
 
-        // Billowing warm charcoal-cream smoke clouds rising off the blast.
+        // Phase 5: Billowing warm charcoal-cream smoke clouds rising off the blast.
         let smoke_n = (7.0 + p * 6.0) as usize;
         self.spawn_tinted_smoke(
             pos + vec3(0.0, 0.42, 0.0),
@@ -549,20 +735,171 @@ impl ProjectileWorld {
         );
     }
 
+    /// Distinct luminous cyan/violet arcane energy explosion for `ArcaneOrb` impacts!
+    pub fn spawn_magic_explosion(&mut self, pos: Vec3, max_radius: f32, power: f32) {
+        let p = power.clamp(0.0, 1.0);
+        // Phase 1: Crisp ice-white impact flash + luminous cyan-violet ground bloom!
+        self.flashes.push(BlastFlash {
+            pos: pos + vec3(0.0, 0.28, 0.0),
+            age: 0.0,
+            max_age: 0.14,
+            radius: max_radius * 0.94,
+            color: Color::new(0.90, 0.99, 1.0, 1.0),
+        });
+        self.ground_glows.push(GroundGlow {
+            pos: pos + vec3(0.0, 0.08, 0.0),
+            age: 0.0,
+            max_age: 1.05,
+            radius: max_radius * 1.52,
+            color: Color::new(0.28, 0.72, 1.0, 0.62),
+        });
+
+        // Phase 2: Vibrant cyan/violet concentric energy blooms (reads cleanly even in noon sun).
+        self.blasts.push(BlastDome {
+            pos: pos + vec3(0.0, 0.30, 0.0),
+            age: 0.0,
+            max_age: 0.80,
+            max_radius: max_radius * 1.08,
+            color: Color::new(0.36, 0.22, 0.96, 0.92),
+            layer_bias: 0.02,
+        });
+        for i in 0..3 {
+            let ang = i as f32 * std::f32::consts::TAU / 3.0 + self.next_rand() * 0.5;
+            let off = vec3(ang.cos() * max_radius * 0.22, lerp(0.18, 0.54, self.next_rand()), ang.sin() * max_radius * 0.22);
+            let ma = lerp(0.58, 0.74, self.next_rand());
+            let mr = max_radius * lerp(0.58, 0.78, self.next_rand());
+            self.blasts.push(BlastDome {
+                pos: pos + off,
+                age: 0.0,
+                max_age: ma,
+                max_radius: mr,
+                color: Color::new(0.10, 0.74, 1.0, 0.96),
+                layer_bias: 0.09 + i as f32 * 0.02,
+            });
+        }
+        self.blasts.push(BlastDome {
+            pos: pos + vec3(0.0, 0.22, 0.0),
+            age: 0.0,
+            max_age: 0.48,
+            max_radius: max_radius * 0.62,
+            color: Color::new(0.84, 0.98, 1.0, 1.0),
+            layer_bias: 0.22,
+        });
+
+        // Phase 3 & 4: Expanding circular AND rotating hexagonal geometric arcane rings!
+        self.rings.push(ImpactRing {
+            pos,
+            age: 0.0,
+            max_age: 0.86,
+            max_radius: max_radius * 1.50,
+            color: rgb(32, 198, 255),
+            tilted: false,
+            hex: false,
+            spin: 0.0,
+        });
+        self.rings.push(ImpactRing {
+            pos: pos + vec3(0.0, 0.14, 0.0),
+            age: 0.0,
+            max_age: 0.78,
+            max_radius: max_radius * 1.28,
+            color: rgb(116, 72, 248),
+            tilted: false,
+            hex: true,
+            spin: 1.9,
+        });
+        self.rings.push(ImpactRing {
+            pos: pos + vec3(0.0, 0.36, 0.0),
+            age: 0.0,
+            max_age: 0.74,
+            max_radius: max_radius * 1.18,
+            color: rgb(164, 112, 255),
+            tilted: true,
+            hex: true,
+            spin: -2.4,
+        });
+        self.rings.push(ImpactRing {
+            pos: pos + vec3(0.0, 0.36, 0.0),
+            age: 0.0,
+            max_age: 0.62,
+            max_radius: max_radius * 0.88,
+            color: rgb(88, 232, 255),
+            tilted: true,
+            hex: true,
+            spin: 2.8,
+        });
+
+        // Glowing crystalline arcane fragments arcing outward.
+        for _ in 0..(12 + (p * 10.0) as usize) {
+            let a = self.next_rand() * std::f32::consts::TAU;
+            let elev = lerp(0.18, 1.08, self.next_rand());
+            let spd = lerp(4.0, max_radius * 2.9, self.next_rand());
+            let ma = lerp(0.38, 0.85, self.next_rand());
+            let len = lerp(0.16, 0.34, self.next_rand());
+            let col = if self.next_rand() > 0.45 {
+                rgb(92, 226, 255)
+            } else {
+                rgb(202, 146, 255)
+            };
+            self.debris.push(DebrisFrag {
+                pos: pos + vec3(0.0, 0.22, 0.0),
+                vel: vec3(a.cos() * spd, elev * spd * 0.70, a.sin() * spd),
+                age: 0.0,
+                max_age: ma,
+                len,
+                color: col,
+            });
+        }
+
+        // Radial arcane spark motes.
+        let count = (22.0 + p * 18.0) as usize;
+        for _ in 0..count {
+            let a = self.next_rand() * std::f32::consts::TAU;
+            let elev = lerp(0.10, 1.05, self.next_rand());
+            let spd = lerp(3.2, max_radius * 2.8, self.next_rand());
+            let max_age = lerp(0.34, 0.82, self.next_rand());
+            let size = lerp(0.13, 0.24, self.next_rand());
+            let col = if self.next_rand() > 0.45 {
+                rgb(104, 226, 255)
+            } else {
+                rgb(198, 152, 255)
+            };
+            self.sparks.push(Spark {
+                pos: pos + vec3(0.0, 0.18, 0.0),
+                vel: vec3(a.cos() * spd, elev * spd * 0.7, a.sin() * spd),
+                age: 0.0,
+                max_age,
+                size,
+                color: col,
+            });
+        }
+
+        // Phase 5: Ethereal cyan-lavender mist aftermath.
+        self.spawn_tinted_smoke(
+            pos + vec3(0.0, 0.32, 0.0),
+            Vec3::Y * 1.0,
+            (6.0 + p * 4.0) as usize,
+            Color::new(0.42, 0.74, 1.0, 0.34),
+            lerp(0.48, 0.74, p),
+            lerp(0.80, 1.25, p),
+        );
+    }
+
     pub fn update<F>(
         &mut self,
         dt: f32,
         targets: &[PracticeTarget],
         terrain_height_at: F,
-    ) -> (Vec<ImpactHit>, Vec<ExplosionEvent>)
+    ) -> (Vec<ImpactHit>, Vec<ExplosionEvent>, bool)
     where
         F: Fn(f32, f32) -> f32,
     {
         const GRAVITY: f32 = 9.81;
         let mut hits = Vec::new();
         let mut explosions = Vec::new();
+        let mut casing_bounced = false;
         let mut pending_bursts: Vec<(Vec3, Color, f32, usize, f32)> = Vec::new();
-        let mut pending_explosions: Vec<(Vec3, f32, f32)> = Vec::new();
+        let mut pending_explosions: Vec<(Vec3, f32, f32, ExplosionKind)> = Vec::new();
+        let mut pending_physical: Vec<(Vec3, f32, f32)> = Vec::new();
         let mut pending_smoke: Vec<(Vec3, Color, f32, f32)> = Vec::new();
         let mut pending_embers: Vec<(Vec3, Vec3, f32, Color, f32)> = Vec::new();
 
@@ -589,6 +926,13 @@ impl ProjectileWorld {
             p.prev_pos = p.position;
             p.trail_pos = p.trail_pos.lerp(p.position, (dt * 11.0).min(1.0));
             p.velocity.y -= GRAVITY * p.gravity_scale * dt;
+            if p.kind == ProjectileKind::Arrow {
+                // Subtle realistic aerodynamic drag so weakly drawn arrows drop sooner.
+                p.velocity *= (1.0 - dt * 0.14).max(0.0);
+            } else if p.kind == ProjectileKind::ArcaneOrb && p.age < 0.28 {
+                // Smooth brief post-release acceleration!
+                p.velocity *= 1.0 + dt * 0.65;
+            }
             p.position += p.velocity * dt;
 
             // Smooth multi-segment speed ribbon history.
@@ -601,8 +945,21 @@ impl ProjectileWorld {
                 p.trail_hist[0] = p.position;
             }
 
-            // Living trailing embers & warm smoke wisps.
+            // Living trailing embers / arcane motes & warm smoke wisps.
             match p.kind {
+                ProjectileKind::ArcaneOrb => {
+                    p.emit_acc += dt;
+                    if p.emit_acc >= 0.022 {
+                        p.emit_acc = 0.0;
+                        let sz = lerp(0.11, 0.19, p.power);
+                        let col = if (p.age * 33.0).sin() > 0.0 {
+                            rgb(118, 224, 255)
+                        } else {
+                            rgb(198, 158, 255)
+                        };
+                        pending_embers.push((p.position, -p.velocity * 0.06, sz, col, 0.36));
+                    }
+                }
                 ProjectileKind::SpellOrb | ProjectileKind::SunBolt => {
                     p.emit_acc += dt;
                     if p.emit_acc >= 0.020 {
@@ -657,22 +1014,26 @@ impl ProjectileWorld {
                 });
                 match p.kind {
                     ProjectileKind::Bullet => {
-                        pending_bursts.push((hit_pos, rgb(255, 224, 152), 1.25, 11, 0.52));
-                        pending_smoke.push((hit_pos, Color::new(0.90, 0.90, 0.88, 0.40), 0.14, 0.24));
+                        pending_physical.push((hit_pos, 1.25, 0.42));
                     }
                     ProjectileKind::Arrow => {
-                        pending_bursts.push((hit_pos, rgb(255, 168, 56), 1.85, 18, 0.56));
-                        pending_smoke.push((hit_pos, Color::new(0.48, 0.38, 0.32, 0.38), 0.22, 0.38));
+                        pending_bursts.push((hit_pos, rgb(255, 168, 56), 1.85, 16, 0.54));
+                        pending_physical.push((hit_pos, 1.65, 0.65));
+                    }
+                    ProjectileKind::ArcaneOrb => {
+                        let rad = lerp(2.2, 4.4, p.power);
+                        pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Magic));
+                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power, kind: ExplosionKind::Magic });
                     }
                     ProjectileKind::SpellOrb => {
                         let rad = lerp(2.8, 5.2, p.power);
-                        pending_explosions.push((hit_pos, rad, p.power));
-                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power });
+                        pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Fire));
+                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power, kind: ExplosionKind::Fire });
                     }
                     ProjectileKind::SunBolt => {
                         let rad = lerp(3.6, 6.2, p.power);
-                        pending_explosions.push((hit_pos, rad, p.power.max(0.75)));
-                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power.max(0.75) });
+                        pending_explosions.push((hit_pos, rad, p.power.max(0.75), ExplosionKind::Fire));
+                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power.max(0.75), kind: ExplosionKind::Fire });
                     }
                 }
                 p.alive = false;
@@ -686,27 +1047,32 @@ impl ProjectileWorld {
                     ProjectileKind::Arrow => {
                         p.stuck = true;
                         p.age = p.age.max(p.max_age - 4.0);
-                        pending_bursts.push((p.position, rgb(255, 178, 72), 1.15, 10, 0.42));
-                        pending_smoke.push((p.position, Color::new(0.68, 0.58, 0.48, 0.34), 0.16, 0.28));
+                        pending_physical.push((p.position, 1.35, 0.55));
                     }
                     ProjectileKind::Bullet => {
                         p.alive = false;
-                        pending_bursts.push((p.position, rgb(252, 218, 146), 0.95, 7, 0.34));
-                        pending_smoke.push((p.position, Color::new(0.90, 0.90, 0.88, 0.40), 0.14, 0.24));
+                        pending_physical.push((p.position, 1.05, 0.38));
+                    }
+                    ProjectileKind::ArcaneOrb => {
+                        p.alive = false;
+                        let rad = lerp(2.4, 4.6, p.power);
+                        let bp = p.position + vec3(0.0, 0.22, 0.0);
+                        pending_explosions.push((bp, rad, p.power, ExplosionKind::Magic));
+                        explosions.push(ExplosionEvent { pos: bp, radius: rad, power: p.power, kind: ExplosionKind::Magic });
                     }
                     ProjectileKind::SpellOrb => {
                         p.alive = false;
                         let rad = lerp(2.8, 5.4, p.power);
                         let bp = p.position + vec3(0.0, 0.22, 0.0);
-                        pending_explosions.push((bp, rad, p.power));
-                        explosions.push(ExplosionEvent { pos: bp, radius: rad, power: p.power });
+                        pending_explosions.push((bp, rad, p.power, ExplosionKind::Fire));
+                        explosions.push(ExplosionEvent { pos: bp, radius: rad, power: p.power, kind: ExplosionKind::Fire });
                     }
                     ProjectileKind::SunBolt => {
                         p.alive = false;
                         let rad = lerp(3.8, 6.4, p.power);
                         let bp = p.position + vec3(0.0, 0.25, 0.0);
-                        pending_explosions.push((bp, rad, p.power.max(0.80)));
-                        explosions.push(ExplosionEvent { pos: bp, radius: rad, power: p.power.max(0.80) });
+                        pending_explosions.push((bp, rad, p.power.max(0.80), ExplosionKind::Fire));
+                        explosions.push(ExplosionEvent { pos: bp, radius: rad, power: p.power.max(0.80), kind: ExplosionKind::Fire });
                     }
                 }
             }
@@ -716,8 +1082,11 @@ impl ProjectileWorld {
         for (pos, col, rad, count, dur) in pending_bursts {
             self.spawn_burst(pos, col, rad, count, dur);
         }
-        for (pos, rad, power) in pending_explosions {
-            self.spawn_explosion(pos, rad, power);
+        for (pos, rad, power, kind) in pending_explosions {
+            self.spawn_layered_explosion(kind, pos, rad, power);
+        }
+        for (pos, rad, power) in pending_physical {
+            self.spawn_layered_explosion(ExplosionKind::Physical, pos, rad, power);
         }
         for (pos, tint, min_s, max_s) in pending_smoke {
             self.spawn_tinted_smoke(pos, Vec3::Y, 1, tint, min_s, max_s);
@@ -735,6 +1104,30 @@ impl ProjectileWorld {
             b.age += dt;
         }
         self.blasts.retain(|b| b.age < b.max_age);
+
+        for f in &mut self.flashes {
+            f.age += dt;
+        }
+        self.flashes.retain(|f| f.age < f.max_age);
+
+        for g in &mut self.ground_glows {
+            g.age += dt;
+        }
+        self.ground_glows.retain(|g| g.age < g.max_age);
+
+        for d in &mut self.debris {
+            d.age += dt;
+            d.vel.y -= GRAVITY * 1.1 * dt;
+            d.pos += d.vel * dt;
+            let gy = terrain_height_at(d.pos.x, d.pos.z) + 0.03;
+            if d.pos.y <= gy {
+                d.pos.y = gy;
+                d.vel.y = (-d.vel.y * 0.30).max(0.0);
+                d.vel.x *= 0.55;
+                d.vel.z *= 0.55;
+            }
+        }
+        self.debris.retain(|d| d.age < d.max_age);
 
         for s in &mut self.sparks {
             s.age += dt;
@@ -755,6 +1148,7 @@ impl ProjectileWorld {
                     c.vel.x *= 0.52;
                     c.vel.z *= 0.52;
                     c.bounced = true;
+                    casing_bounced = true;
                 } else {
                     c.vel = Vec3::ZERO;
                 }
@@ -770,7 +1164,7 @@ impl ProjectileWorld {
         }
         self.smoke.retain(|sm| sm.age < sm.max_age);
 
-        (hits, explosions)
+        (hits, explosions, casing_bounced)
     }
 
     pub fn draw_3d(&mut self, cam: &FirstPersonCamera, t: f32) {
@@ -838,6 +1232,42 @@ impl ProjectileWorld {
                         0.0,
                     );
                 }
+                ProjectileKind::ArcaneOrb => {
+                    let dir = p.velocity.normalize_or_zero();
+                    let side = dir.cross(Vec3::Y).normalize_or_zero();
+                    let side = if side.length_squared() < 0.01 { Vec3::X } else { side };
+                    let up = side.cross(dir).normalize_or_zero();
+                    let r = lerp(0.32, 0.56, p.power);
+
+                    // Luminous cyan-violet energy speed ribbon!
+                    let mut pts = [Vec3::ZERO; 9];
+                    pts[0] = p.position;
+                    pts[1..].copy_from_slice(&p.trail_hist);
+                    push_ribbon(
+                        &mut self.fx_verts,
+                        &mut self.fx_inds,
+                        &pts,
+                        cam.position,
+                        r * 0.58,
+                        Color::new(0.46, 0.86, 1.0, 0.92),
+                    );
+                    push_billboard(&mut self.fx_verts, &mut self.fx_inds, p.position, cam_right, cam_up, r * 1.05, Color::new(0.58, 0.48, 1.0, 0.72), 0.0);
+                    push_billboard(&mut self.fx_verts, &mut self.fx_inds, p.position + to_cam_dir * 0.08, cam_right, cam_up, r * 0.62, Color::new(0.52, 0.92, 1.0, 0.94), 0.0);
+                    push_billboard(&mut self.fx_verts, &mut self.fx_inds, p.position + to_cam_dir * 0.14, cam_right, cam_up, r * 0.34, Color::new(0.94, 0.99, 1.0, 1.0), 0.0);
+
+                    for ri in 0..2 {
+                        let rr = r * (0.95 + ri as f32 * 0.38);
+                        let spin = p.age * if ri == 0 { 11.0 } else { -14.0 };
+                        let col = if ri == 0 { rgb(138, 232, 255) } else { rgb(202, 162, 255) };
+                        for si in 0..12 {
+                            let a0 = si as f32 / 12.0 * std::f32::consts::TAU + spin;
+                            let a1 = (si + 1) as f32 / 12.0 * std::f32::consts::TAU + spin;
+                            let q0 = p.position + side * (a0.cos() * rr) + up * (a0.sin() * rr * if ri == 0 { 1.0 } else { 0.45 }) + dir * (a0.sin() * rr * if ri == 0 { 0.0 } else { 0.88 });
+                            let q1 = p.position + side * (a1.cos() * rr) + up * (a1.sin() * rr * if ri == 0 { 1.0 } else { 0.45 }) + dir * (a1.sin() * rr * if ri == 0 { 0.0 } else { 0.88 });
+                            draw_line_3d(q0, q1, col);
+                        }
+                    }
+                }
                 ProjectileKind::SpellOrb | ProjectileKind::SunBolt => {
                     let is_sun = p.kind == ProjectileKind::SunBolt;
                     let dir = p.velocity.normalize_or_zero();
@@ -899,16 +1329,17 @@ impl ProjectileWorld {
             draw_line_3d(c.pos - dir * 0.032, c.pos + dir * 0.032, rgb(228, 188, 92));
         }
 
-        // Expanding stylized shockwave rings (ground + tilted bomb wave).
+        // Expanding stylized shockwave rings (circular or rotating geometric hexagon!).
         for r in &self.rings {
             let k = (r.age / r.max_age).clamp(0.0, 1.0);
             let rad = lerp(0.20, r.max_radius, 1.0 - (1.0 - k) * (1.0 - k));
-            let alpha = (1.0 - k) * 0.88;
+            let alpha = (1.0 - k) * 0.92;
             let col = Color::new(r.color.r, r.color.g, r.color.b, alpha);
-            let segs = 28usize;
+            let segs = if r.hex { 6usize } else { 28usize };
+            let rot = r.spin * r.age;
             for i in 0..segs {
-                let a0 = i as f32 / segs as f32 * std::f32::consts::TAU;
-                let a1 = (i + 1) as f32 / segs as f32 * std::f32::consts::TAU;
+                let a0 = rot + i as f32 / segs as f32 * std::f32::consts::TAU;
+                let a1 = rot + (i + 1) as f32 / segs as f32 * std::f32::consts::TAU;
                 let (p0, p1) = if r.tilted {
                     (
                         r.pos + vec3(a0.cos() * rad, a0.sin() * rad * 0.72, a0.sin() * rad * 0.42),
@@ -916,15 +1347,24 @@ impl ProjectileWorld {
                     )
                 } else {
                     (
-                        r.pos + vec3(a0.cos() * rad, 0.06, a0.sin() * rad),
-                        r.pos + vec3(a1.cos() * rad, 0.06, a1.sin() * rad),
+                        r.pos + vec3(a0.cos() * rad, 0.08, a0.sin() * rad),
+                        r.pos + vec3(a1.cos() * rad, 0.08, a1.sin() * rad),
                     )
                 };
                 draw_line_3d(p0, p1, col);
             }
         }
 
-        // 3. Bomb explosion fireball blooms & velocity-streaked ember sparks.
+        // Ground illumination bloom discs under Fire & Magic explosions!
+        for g in &self.ground_glows {
+            let k = (g.age / g.max_age).clamp(0.0, 1.0);
+            let rad = lerp(g.radius * 0.42, g.radius, 1.0 - (1.0 - k) * (1.0 - k));
+            let alpha = (1.0 - k).powi(2) * g.color.a;
+            let col = Color::new(g.color.r, g.color.g, g.color.b, alpha);
+            push_ground_disc(&mut self.fx_verts, &mut self.fx_inds, g.pos, rad, col);
+        }
+
+        // 3. Layered explosion domes, impact flash & directional debris fragments.
         for b in &self.blasts {
             let k = (b.age / b.max_age).clamp(0.0, 1.0);
             let ease = 1.0 - (1.0 - k) * (1.0 - k);
@@ -941,6 +1381,32 @@ impl ProjectileWorld {
                 col,
                 0.0,
             );
+        }
+        for f in &self.flashes {
+            let k = (f.age / f.max_age).clamp(0.0, 1.0);
+            let rad = lerp(f.radius * 0.35, f.radius, k);
+            let alpha = (1.0 - k) * f.color.a;
+            let col = Color::new(f.color.r, f.color.g, f.color.b, alpha);
+            push_billboard(
+                &mut self.fx_verts,
+                &mut self.fx_inds,
+                f.pos + to_cam_dir * 0.28,
+                cam_right,
+                cam_up,
+                rad,
+                col,
+                0.0,
+            );
+        }
+        for d in &self.debris {
+            let alpha = (1.0 - d.age / d.max_age).clamp(0.0, 1.0);
+            let col = Color::new(d.color.r, d.color.g, d.color.b, alpha);
+            let dir = if d.vel.length_squared() > 0.04 {
+                d.vel.normalize()
+            } else {
+                Vec3::X
+            };
+            draw_line_3d(d.pos - dir * d.len, d.pos + dir * (d.len * 0.6), col);
         }
         for s in &self.sparks {
             let alpha = (1.0 - s.age / s.max_age).clamp(0.0, 1.0);
@@ -968,6 +1434,9 @@ impl ProjectileWorld {
         self.items.clear();
         self.rings.clear();
         self.blasts.clear();
+        self.flashes.clear();
+        self.ground_glows.clear();
+        self.debris.clear();
         self.sparks.clear();
         self.casings.clear();
         self.smoke.clear();
