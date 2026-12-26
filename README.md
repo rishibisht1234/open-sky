@@ -29,7 +29,22 @@ A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with *
 | **`1` / `2` / `3` / `4`** *(or HUD pills)* | Glide smoothly between **Dawn**, **Noon**, **Golden Hour**, and **Night** |
 | **`B`** *(or Wind pill)* | Cycle **Calm -> Breeze -> Gust** (shakes loose extra leaves from nearby trees!) |
 | **`H`** *(or **Zen** pill)* | Hide / show the frosted-glass HUD |
+| **`G`** *(or top-right mode pill)* | Switch between **Zen** and **Experimental** modes |
+| **`M`** *(or **SFX** pill)* | Mute / unmute procedural sound effects |
 | **`V`** | Toggle between **3D World** and the original **2D Illustrated Scene** |
+
+### Experimental Mode *(press `G`)*
+| Input | Action |
+| --- | --- |
+| **`1` / `2` / `3` / `Q` / Scroll wheel** | Switch **Field Sidearm (Gun)**, **Meadow Recurve (Bow)**, and **Sky Conduit (Magic)** |
+| **Left-click** *(hold for cadence / draw / charge)* | Fire gun, draw & release arrow, or charge & cast tiered sky orb |
+| **Right-click** *(hold)* | Precision **ADS aim & smooth FOV zoom** |
+| **`R`** | Reload firearm *(breaking targets also refills `+10` ammo & `+20` EN)* |
+| **`Tab`** | Toggle active ability between **Gust Pulse** and **Sun Bolt** |
+| **`F`** *(hold & release)* | Charge and cast the active ability |
+| **`T`** | Start / cancel the **45s Timed Range Challenge** (tracks Score, Streak & Best) |
+| **`X`** | Reset all targets, barrels, sky lanterns & supply crates immediately |
+| **`Shift` + Scroll wheel** | Scrub time of day while keeping weapon wheel cycling |
 
 ### 2D Fallback Mode *(press `V`)*
 All original 2D interactions remain intact: mouse parallax & grass parting, context-aware clicks (meadow wave ripples, petals, cloud puffs, tree leaf bursts, night shooting stars), `Space` seed burst, arrow keys, `1`–`4`, `B`, and `H`.
@@ -52,31 +67,50 @@ Then open `http://localhost:8080`.
 ## Project Structure
 ```text
 src/
-  main.rs          # App loop, easing, 3D/2D mode toggle (V), shared HUD overlay
-  palette.rs       # Shared time-of-day palettes, color math, 2D gradient/glass helpers
-  hud.rs           # Shared frosted-glass HUD, sky scrubber, wind cycle & Zen mode
+  main.rs                 # App loop, easing, 3D/2D toggle (V), Zen/Experimental orchestration
 
-  camera3d.rs      # Smooth Y-up FPS camera, pointer lock + drag fallback, terrain clamp
-  world3d.rs       # 3D valley terrain chunks, sky dome + crescent moon, scene orchestrator
-  foliage3d.rs     # Batched 3D grass wind shader, cupped wildflowers, mossy river stones
-  trees3d.rs       # Hero 3D tree, ~68 grove trees, hedgerows, soft contact shadows
-  mountains3d.rs   # 3 concentric 360° ridged alpine mountain rings with snow & mist
-  sky3d.rs         # 22 puffy 3D clouds, twinkling star sphere, shooting stars, 20 birds
-  particles3d.rs   # World-space seeds, pollen/fireflies, butterflies, leaves, petals, rings
-  house3d.rs       # Cozy cream-and-timber cottage, tiled roof, glowing windows, chimney smoke
-  pond3d.rs        # Natural reflective pond, caustics, ripples, pier, koi, reeds, lotus
-  village3d.rs     # Winding stepping-stone paths, wooden bench, garden beds
-  character_animation.rs # Idle/walk/talk animation states, blinking, waypoint agents
-  characters3d.rs  # Articulated GPU-transformed 3D characters (J, R, M)
-  interaction.rs   # Frosted-glass [E] interaction prompt & dialogue panel
-  animals3d.rs     # Pet dog with M, swimming pond ducks, shoreline chicks & grazing cattle
+  core/
+    palette.rs            # Shared time-of-day palettes, color math, 2D gradient/glass helpers
+    hud.rs                # Shared frosted-glass HUD, sky scrubber, wind cycle & Zen mode
+    camera3d.rs           # Smooth Y-up FPS camera, pointer lock + drag fallback, recoil & ADS FOV
 
-  sky.rs           # Original 2D sky (fallback)
-  mountains.rs     # Original 2D mountains (fallback)
-  grass.rs         # Original 2D meadow (fallback)
-  trees.rs         # Original 2D hero tree & grove (fallback)
-  particles.rs     # Original 2D particles (fallback)
+  world/
+    world3d.rs            # 3D valley terrain chunks, sky dome + crescent moon, scene orchestrator
+    sky3d.rs              # 22 puffy 3D clouds, twinkling star sphere, shooting stars, 20 birds
+    mountains3d.rs        # 3 concentric 360° ridged alpine mountain rings with snow & mist
+    foliage3d.rs          # Batched 3D grass wind shader, cupped wildflowers, mossy river stones
+    trees3d.rs            # Hero 3D tree, ~68 grove trees, hedgerows, soft contact shadows
+    particles3d.rs        # World-space seeds, pollen/fireflies, butterflies, leaves, petals, rings
+    house3d.rs            # Cozy cream-and-timber cottage, tiled roof, glowing windows, chimney smoke
+    pond3d.rs             # Natural reflective pond, caustics, ripples, pier, koi, reeds, lotus
+    village3d.rs          # Winding stepping-stone paths, wooden bench, garden beds
+    animals3d.rs          # Pet dog with M, swimming pond ducks, shoreline chicks & grazing cattle
+    player_body3d.rs      # Camera-relative first-person player body, hands/fingers, boots & gait
+
+  characters/
+    character_animation.rs # Idle/walk/talk animation states, blinking, waypoint agents
+    characters3d.rs       # Articulated GPU-transformed 3D characters (J, R, M)
+    interaction.rs        # Frosted-glass [E] interaction prompt & dialogue panel
+
+  experimental/
+    game_mode.rs          # Independent ExperienceMode (Zen/Experimental), Challenge (T), HUD & popups
+    weapons.rs            # Playable Gun, Bow & Magic weapon definitions, reload & charge logic
+    weapon_view3d.rs      # Camera-relative 3D weapon viewmodels & 6 interactive meadow target types
+    combat.rs             # Bullseyes, Sliders, Lanterns, Barrels, Crates, Dummies & hit detection
+    magic.rs              # Chargeable ability tiers (Gust Pulse / Sun Bolt) & energy regen
+    projectiles.rs        # GLSL ES 1.00 fireball/ribbon/smoke VFX, explosions, shells & fire arrows
+    sound_fx.rs           # Procedural pure-Rust WAV sound synthesizer (weapons, boom, UI, targets)
+
+  legacy2d/
+    sky.rs                # Original 2D sky (fallback)
+    mountains.rs          # Original 2D mountains (fallback)
+    grass.rs              # Original 2D meadow (fallback)
+    trees.rs              # Original 2D hero tree & grove (fallback)
+    particles.rs          # Original 2D particles (fallback)
+
 web/
-  index.html       # Opaque WebGL host page for the WASM build
-build-wasm.ps1     # Helper script to compile and copy open_sky.wasm into web/
+  index.html              # Opaque WebGL host page for the WASM build
+build-wasm.ps1            # Helper script to compile and copy open_sky.wasm into web/
+.github/workflows/
+  deploy.yml              # GitHub Actions CI build & deploy to GitHub Pages
 ```

@@ -1,24 +1,70 @@
-mod animals3d;
+// Core shared utilities, palette, camera & frosted-glass HUD
+#[path = "core/camera3d.rs"]
 mod camera3d;
-mod character_animation;
-mod characters3d;
-mod foliage3d;
-mod grass;
-mod house3d;
+#[path = "core/hud.rs"]
 mod hud;
-mod interaction;
-mod mountains;
-mod mountains3d;
+#[path = "core/palette.rs"]
 mod palette;
-mod particles;
+
+// 3D Ghibli countryside world
+#[path = "world/animals3d.rs"]
+mod animals3d;
+#[path = "world/foliage3d.rs"]
+mod foliage3d;
+#[path = "world/house3d.rs"]
+mod house3d;
+#[path = "world/mountains3d.rs"]
+mod mountains3d;
+#[path = "world/particles3d.rs"]
 mod particles3d;
+#[path = "world/player_body3d.rs"]
+mod player_body3d;
+#[path = "world/pond3d.rs"]
 mod pond3d;
-mod sky;
+#[path = "world/sky3d.rs"]
 mod sky3d;
-mod trees;
+#[path = "world/trees3d.rs"]
 mod trees3d;
+#[path = "world/village3d.rs"]
 mod village3d;
+#[path = "world/world3d.rs"]
 mod world3d;
+
+// Articulated 3D countryside characters & dialogue
+#[path = "characters/character_animation.rs"]
+mod character_animation;
+#[path = "characters/characters3d.rs"]
+mod characters3d;
+#[path = "characters/interaction.rs"]
+mod interaction;
+
+// Experimental Mode (weapons, fireball/arrow VFX, range targets & procedural SFX)
+#[path = "experimental/combat.rs"]
+mod combat;
+#[path = "experimental/game_mode.rs"]
+mod game_mode;
+#[path = "experimental/magic.rs"]
+mod magic;
+#[path = "experimental/projectiles.rs"]
+mod projectiles;
+#[path = "experimental/sound_fx.rs"]
+mod sound_fx;
+#[path = "experimental/weapon_view3d.rs"]
+mod weapon_view3d;
+#[path = "experimental/weapons.rs"]
+mod weapons;
+
+// Original 2D illustrated Open Sky fallback (press V)
+#[path = "legacy2d/grass.rs"]
+mod grass;
+#[path = "legacy2d/mountains.rs"]
+mod mountains;
+#[path = "legacy2d/particles.rs"]
+mod particles;
+#[path = "legacy2d/sky.rs"]
+mod sky;
+#[path = "legacy2d/trees.rs"]
+mod trees;
 
 use macroquad::prelude::*;
 
@@ -43,12 +89,16 @@ async fn main() {
     let mut target_wind: f32 = 1.0;
     let mut show_hud: bool = true;
     let mut mode_3d: bool = true;
+    let mut experience_mode = game_mode::ExperienceMode::Zen;
+    let mut mode_slide_visual: f32 = 0.0;
+    let mut experimental = game_mode::ExperimentalState::new();
+    let mut sfx = sound_fx::SoundFx::load().await;
     let mut hud_state = hud::HudState::default();
     let mut dialogue = interaction::DialogueState::default();
 
     let start_xz = vec2(0.0, 22.0);
     let mut cam3d = camera3d::FirstPersonCamera::new(start_xz, world3d::terrain_height(start_xz.x, start_xz.y));
-    let mut world = world3d::World3D::new();
+    let mut world = world3d::World3D::new(cam3d.yaw());
 
     let mut smooth_mx: f32 = 0.5;
     let mut smooth_my: f32 = 0.5;
@@ -86,12 +136,31 @@ async fn main() {
         smooth_mvel.1 += (raw_vy.clamp(-900.0, 900.0) - smooth_mvel.1) * (dt * 10.0).min(1.0);
         prev_mouse = mouse;
 
-        // Keyboard controls.
-        if is_key_pressed(KeyCode::Key1) { target_tod = 0.0; hud_state.interacted = true; }
-        if is_key_pressed(KeyCode::Key2) { target_tod = 0.33; hud_state.interacted = true; }
-        if is_key_pressed(KeyCode::Key3) { target_tod = 0.66; hud_state.interacted = true; }
-        if is_key_pressed(KeyCode::Key4) { target_tod = 1.0; hud_state.interacted = true; }
-        if is_key_pressed(KeyCode::H) { show_hud = !show_hud; hud_state.interacted = true; }
+        // Experience mode toggle (G key — independent from V 2D/3D rendering toggle).
+        if is_key_pressed(KeyCode::G) {
+            experience_mode.toggle();
+            sfx.play_ui_switch();
+            if experience_mode.is_experimental() {
+                experimental.enter(world3d::terrain_height);
+                dialogue.active_char = None;
+                dialogue.line_index = 0;
+            } else {
+                experimental.exit(&mut cam3d);
+            }
+            hud_state.interacted = true;
+        }
+        if is_key_pressed(KeyCode::M) {
+            sfx.toggle_mute();
+        }
+
+        // Keyboard controls (1-4 sky presets stay Zen-only so Experimental can use 1-3 for slots).
+        if experience_mode.is_zen() {
+            if is_key_pressed(KeyCode::Key1) { target_tod = 0.0; hud_state.interacted = true; }
+            if is_key_pressed(KeyCode::Key2) { target_tod = 0.33; hud_state.interacted = true; }
+            if is_key_pressed(KeyCode::Key3) { target_tod = 0.66; hud_state.interacted = true; }
+            if is_key_pressed(KeyCode::Key4) { target_tod = 1.0; hud_state.interacted = true; }
+            if is_key_pressed(KeyCode::H) { show_hud = !show_hud; hud_state.interacted = true; }
+        }
         if is_key_pressed(KeyCode::V) {
             mode_3d = !mode_3d;
             cam3d.release_cursor();
@@ -118,16 +187,23 @@ async fn main() {
             }
         }
 
-        // Scroll wheel smoothly scrubs sky time across both desktop (±120/notch) and web/trackpad.
+        // Scroll wheel: cycles weapons in Experimental Mode (Shift+Scroll scrubs sky time);
+        // in Zen Mode it always scrubs sky time smoothly across desktop (±120) and web/trackpad.
         let scroll = mouse_wheel().1;
+        let mut scroll_weapon_dir: i32 = 0;
+        let shift_held = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
         if scroll.abs() > 0.01 {
-            let step = if scroll.abs() >= 20.0 {
-                (scroll / 120.0).clamp(-2.0, 2.0) * 0.085
+            if experience_mode.is_experimental() && !shift_held {
+                scroll_weapon_dir = if scroll > 0.0 { -1 } else { 1 };
             } else {
-                scroll.clamp(-3.0, 3.0) * 0.035
-            };
-            target_tod = (target_tod + step).clamp(0.0, 1.0);
-            hud_state.interacted = true;
+                let step = if scroll.abs() >= 20.0 {
+                    (scroll / 120.0).clamp(-2.0, 2.0) * 0.085
+                } else {
+                    scroll.clamp(-3.0, 3.0) * 0.035
+                };
+                target_tod = (target_tod + step).clamp(0.0, 1.0);
+                hud_state.interacted = true;
+            }
         }
 
         // Smooth easing for time of day, wind, and cursor parallax.
@@ -140,37 +216,73 @@ async fn main() {
         let sun_dir = lerp(-0.92, 0.92, time_of_day);
         clear_background(pal.sky_top);
 
-        let over_hud = hud::is_over_hud(w, h, mouse, show_hud) || hud_state.dragging_scrubber;
+        let show_mode_pill = experience_mode.is_experimental() || show_hud;
+        let over_mode_pill = show_mode_pill && game_mode::is_over_mode_switcher(w, mouse);
+        let over_zen_hud = experience_mode.is_zen()
+            && (hud::is_over_hud(w, h, mouse, show_hud) || hud_state.dragging_scrubber);
+        let over_hud = over_zen_hud || over_mode_pill;
+
+        // Experimental mode state updates (cleanly suspended in Zen Mode).
+        let was_grabbed_frame = cam3d.cursor_grabbed;
+        if experience_mode.is_experimental() {
+            experimental.update(
+                dt,
+                &mut cam3d,
+                &sfx,
+                mode_3d,
+                was_grabbed_frame,
+                over_mode_pill,
+                scroll_weapon_dir,
+                world3d::terrain_height,
+            );
+        }
 
         if mode_3d {
-            let was_grabbed = cam3d.cursor_grabbed;
+            let was_grabbed = was_grabbed_frame;
             let char_positions = world.character_positions();
-            if dialogue.update(&cam3d, &characters3d::CHARACTER_INFOS, &char_positions) {
+            if experience_mode.is_zen()
+                && dialogue.update(&cam3d, &characters3d::CHARACTER_INFOS, &char_positions)
+            {
                 cam3d.release_cursor();
             }
 
             // Update free-look camera (Esc releases cursor; clicking sky captures when not in dialogue).
+            let dialogue_open = experience_mode.is_zen() && dialogue.is_open();
             cam3d.update(
                 dt,
                 world3d::terrain_height,
                 world3d::WORLD_MAX_RADIUS,
-                over_hud || dialogue.is_open(),
-                hud_state.dragging_scrubber || dialogue.is_open(),
+                over_hud || dialogue_open,
+                hud_state.dragging_scrubber || dialogue_open,
             );
 
-            // Press F (or click while cursor is already locked) to release a 3D seed/petal burst!
-            if !dialogue.is_open() && (is_key_pressed(KeyCode::F) || (was_grabbed && clicked)) {
+            // Press F (or click while cursor is already locked) to release a 3D seed/petal burst in Zen Mode.
+            if experience_mode.is_zen()
+                && !dialogue.is_open()
+                && (is_key_pressed(KeyCode::F) || (was_grabbed && clicked))
+            {
                 world.spawn_burst(&cam3d, wind_strength);
                 hud_state.interacted = true;
             }
 
             // Update animated 3D sky, village, characters & living particle systems.
-            world.update(&cam3d, dt, t, wind_strength, dialogue.active_char, &pal);
+            let active_talk = if experience_mode.is_zen() {
+                dialogue.active_char
+            } else {
+                None
+            };
+            world.update(&cam3d, dt, t, wind_strength, active_talk, &pal);
 
             // Render 3D sky dome, stars, clouds, mountains, meadow, trees, grass, village, characters & particles.
             world.draw(&cam3d, time_of_day, t, wind_strength, &pal);
 
-            // Restore default 2D screen-space camera for glaze + existing frosted-glass HUD.
+            // Render Experimental Mode weapons, projectiles & range targets (no-op in Zen Mode).
+            if experience_mode.is_experimental() {
+                let sdir = world3d::World3D::sun_direction_3d(time_of_day);
+                experimental.draw_world_3d(&cam3d, sdir, t, &pal);
+            }
+
+            // Restore default 2D screen-space camera for glaze + overlays.
             set_default_camera();
 
             // Whisper-soft atmospheric color glaze tying all 3D layers together cleanly.
@@ -179,8 +291,8 @@ async fn main() {
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.98, 0.80, 0.54, warm_grade));
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.28, 0.44, 0.74, cool_grade));
 
-            // Proximity interaction prompt or frosted-glass dialogue card.
-            if show_hud || dialogue.is_open() {
+            // Proximity interaction prompt or frosted-glass dialogue card (Zen Mode only).
+            if experience_mode.is_zen() && (show_hud || dialogue.is_open()) {
                 dialogue.draw(
                     w,
                     h,
@@ -191,12 +303,12 @@ async fn main() {
                 );
             }
 
-            // Subtle non-intrusive mode status pill in top-left.
-            if show_hud {
+            // Subtle non-intrusive mode status pill in top-left (Zen Mode only; Experimental draws its own).
+            if experience_mode.is_zen() && show_hud {
                 let status = if cam3d.cursor_grabbed {
-                    "3D Free-Look  |  WASD Move  |  E Talk  |  Click/F Seeds  |  Space/Ctrl Height  |  Esc Mouse  |  V 2D"
+                    "3D Free-Look  |  WASD Move  |  E Talk  |  Click/F Seeds  |  G Exp  |  Esc Mouse  |  V 2D"
                 } else {
-                    "3D View  |  Click sky or drag to look  |  WASD Move  |  E Talk  |  F Seeds  |  V 2D"
+                    "3D View  |  Click sky or drag to look  |  WASD Move  |  E Talk  |  G Exp  |  V 2D"
                 };
                 let dims = measure_text(status, None, 13, 1.0);
                 let px = 16.0;
@@ -347,22 +459,50 @@ async fn main() {
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.28, 0.44, 0.74, cool_grade));
         }
 
-        // 7. Clean frosted-glass pill HUD & sky scrubber (shared across 2D & 3D).
-        let hud_clicked = clicked && (!mode_3d || !cam3d.cursor_grabbed);
-        hud::draw_hud(
-            &mut hud_state,
-            w,
-            h,
-            t,
-            dt,
-            &mut target_tod,
-            &mut target_wind,
-            &mut show_hud,
-            mouse,
-            hud_clicked,
-            mouse_down && (!mode_3d || !cam3d.cursor_grabbed),
-            &pal,
-        );
+        // 7. Mode-specific overlays (Zen HUD stays completely free of combat UI).
+        let ui_clicked = clicked && (!mode_3d || !cam3d.cursor_grabbed);
+        if experience_mode.is_zen() {
+            hud::draw_hud(
+                &mut hud_state,
+                w,
+                h,
+                t,
+                dt,
+                &mut target_tod,
+                &mut target_wind,
+                &mut show_hud,
+                mouse,
+                ui_clicked,
+                mouse_down && (!mode_3d || !cam3d.cursor_grabbed),
+                &pal,
+            );
+        } else {
+            experimental.draw_hud(w, h, mode_3d, cam3d.cursor_grabbed, &cam3d, &pal);
+        }
+
+        // 8. Top-right ExperienceMode selector (`Zen | Experimental`), hidden only in pure Zen UI-hide mode.
+        if show_mode_pill {
+            let switched = game_mode::draw_mode_switcher(
+                &mut experience_mode,
+                &mut mode_slide_visual,
+                &mut sfx,
+                w,
+                dt,
+                mouse,
+                ui_clicked,
+                &pal,
+            );
+            if switched {
+                if experience_mode.is_experimental() {
+                    experimental.enter(world3d::terrain_height);
+                    dialogue.active_char = None;
+                    dialogue.line_index = 0;
+                } else {
+                    experimental.exit(&mut cam3d);
+                }
+                hud_state.interacted = true;
+            }
+        }
 
         next_frame().await;
     }

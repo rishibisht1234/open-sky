@@ -1,0 +1,28 @@
+# Rust build artifacts (never push!)
+/target/
+**/*.rs.bk
+
+# Compiled WebAssembly output (built by build-wasm.ps1 and GitHub Actions)
+web/open_sky.wasm
+*.wasm
+
+# Local archives, binaries, debug symbols & temporary outputs
+*.exe
+*.pdb
+*.zip
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# Old local notes / screenshots
+src/README.md
+scratch/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/

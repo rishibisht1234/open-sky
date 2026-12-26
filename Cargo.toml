@@ -5,7 +5,7 @@ edition = "2021"
 description = "Open Sky — Clean Ghibli-inspired interactive alpine mountains, plains, and living wind in Rust + Macroquad"
 
 [dependencies]
-macroquad = "0.4"
+macroquad = { version = "0.4", features = ["audio"] }
 
 [profile.release]
 opt-level = "s"
