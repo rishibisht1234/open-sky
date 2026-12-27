@@ -330,6 +330,20 @@ struct CowState {
     brown: bool,
 }
 
+fn build_sheep_rig() -> CowRig {
+    let wool = rgb(246, 242, 232);
+    let face = rgb(72, 64, 58);
+    let mut body = Builder::new();
+    body.ellipsoid(vec3(0.0, 0.52, 0.0), vec3(0.32, 0.28, 0.44), 6, 8, wool);
+    body.ellipsoid(vec3(0.0, 0.58, -0.34), vec3(0.14, 0.14, 0.12), 4, 6, wool);
+    let mut head = Builder::new();
+    head.ellipsoid(vec3(0.0, 0.02, 0.10), vec3(0.13, 0.12, 0.18), 5, 8, face);
+    head.ellipsoid(vec3(0.0, 0.11, 0.04), vec3(0.12, 0.08, 0.12), 4, 6, wool);
+    let mut leg = Builder::new();
+    leg.ellipsoid(vec3(0.0, -0.22, 0.0), vec3(0.055, 0.24, 0.058), 4, 6, face);
+    CowRig { body: body.finish(), head: head.finish(), leg: leg.finish() }
+}
+
 fn build_shadow_quad() -> Mesh {
     Mesh {
         vertices: vec![
@@ -348,12 +362,14 @@ pub struct Animals3D {
     dog: DogState,
     duck_pekin: DuckRig,
     duck_mallard: DuckRig,
-    ducks: [DuckState; 2],
+    ducks: [DuckState; 4],
     chick_rig: ChickRig,
     chicks: [ChickState; 3],
     cow_brown: CowRig,
     cow_dark: CowRig,
     cows: [CowState; 3],
+    sheep_rig: CowRig,
+    sheep: [CowState; 4],
     shadow_quad: Mesh,
     mat: Option<Material>,
     shadow_mat: Option<Material>,
@@ -439,6 +455,8 @@ impl Animals3D {
             ducks: [
                 DuckState { angle: 0.8, radius_x: 3.4, radius_z: 2.6, speed: 0.24, phase: 0.2, pekin: true, spook_timer: 0.0 },
                 DuckState { angle: 3.6, radius_x: 4.5, radius_z: 3.3, speed: -0.19, phase: 1.9, pekin: false, spook_timer: 0.0 },
+                DuckState { angle: 1.1, radius_x: 11.5, radius_z: 9.2, speed: 0.16, phase: 0.7, pekin: true, spook_timer: 0.0 },
+                DuckState { angle: 4.2, radius_x: 13.8, radius_z: 10.6, speed: -0.14, phase: 2.4, pekin: false, spook_timer: 0.0 },
             ],
             chick_rig: build_chick_rig(),
             chicks: [
@@ -452,6 +470,13 @@ impl Animals3D {
                 CowState { anchor: vec2(-38.0, -24.0), yaw: 0.9, phase: 0.3, brown: true },
                 CowState { anchor: vec2(-44.0, -18.0), yaw: -0.5, phase: 1.8, brown: false },
                 CowState { anchor: vec2(46.0, -22.0), yaw: -2.1, phase: 3.1, brown: true },
+            ],
+            sheep_rig: build_sheep_rig(),
+            sheep: [
+                CowState { anchor: vec2(-20.0, 58.0), yaw: 0.6, phase: 0.2, brown: true },
+                CowState { anchor: vec2(-26.0, 62.0), yaw: -1.1, phase: 1.4, brown: true },
+                CowState { anchor: vec2(-34.0, 64.0), yaw: 2.0, phase: 2.8, brown: true },
+                CowState { anchor: vec2(-18.0, 68.0), yaw: 1.2, phase: 3.9, brown: true },
             ],
             shadow_quad: build_shadow_quad(),
             mat,
@@ -563,11 +588,16 @@ impl Animals3D {
 
         // 2. Subtle swimming wake ripples behind the ducks.
         let wake_col = Color::new(0.88, 0.96, 1.0, lerp(0.18, 0.42, pal.daylight));
-        for d in &self.ducks {
+        for (di, d) in self.ducks.iter().enumerate() {
+            let (cx, cz, wy) = if di < 2 {
+                (POND_CENTER.0, POND_CENTER.1, POND_WATER_Y)
+            } else {
+                (crate::regions::CRYSTAL_LAKE_CENTER.0, crate::regions::CRYSTAL_LAKE_CENTER.1, crate::regions::CRYSTAL_LAKE_WATER_Y)
+            };
             let p = vec3(
-                POND_CENTER.0 + d.angle.cos() * d.radius_x,
-                POND_WATER_Y + 0.025,
-                POND_CENTER.1 + d.angle.sin() * d.radius_z,
+                cx + d.angle.cos() * d.radius_x,
+                wy + 0.025,
+                cz + d.angle.sin() * d.radius_z,
             );
             let dir_s = if d.speed >= 0.0 { 1.0 } else { -1.0 };
             let fwd = vec3(-d.angle.sin() * dir_s, 0.0, d.angle.cos() * dir_s).normalize_or_zero();
@@ -624,12 +654,17 @@ impl Animals3D {
             }
         }
 
-        // --- Draw Pond Ducks ---
-        for d in &self.ducks {
+        // --- Draw Pond & Crystal Lake Ducks ---
+        for (di, d) in self.ducks.iter().enumerate() {
+            let (cx, cz, wy) = if di < 2 {
+                (POND_CENTER.0, POND_CENTER.1, POND_WATER_Y)
+            } else {
+                (crate::regions::CRYSTAL_LAKE_CENTER.0, crate::regions::CRYSTAL_LAKE_CENTER.1, crate::regions::CRYSTAL_LAKE_WATER_Y)
+            };
             let p = vec3(
-                POND_CENTER.0 + d.angle.cos() * d.radius_x,
-                POND_WATER_Y + 0.015 + (t * 2.2 + d.phase).sin() * 0.02,
-                POND_CENTER.1 + d.angle.sin() * d.radius_z,
+                cx + d.angle.cos() * d.radius_x,
+                wy + 0.015 + (t * 2.2 + d.phase).sin() * 0.02,
+                cz + d.angle.sin() * d.radius_z,
             );
             let dir_s = if d.speed >= 0.0 { 1.0 } else { -1.0 };
             let fwd = vec3(-d.angle.sin() * dir_s, 0.0, d.angle.cos() * dir_s).normalize_or_zero();
@@ -685,6 +720,26 @@ impl Animals3D {
                 let lm = root * Mat4::from_translation(vec3(lx, 0.88, lz));
                 mat.set_uniform("u_part_mat", lm);
                 draw_mesh(&rig.leg);
+            }
+        }
+
+        // --- Draw Fluffy Grazing Sheep in Whispering Meadow ---
+        for sh in &self.sheep {
+            let gy = terrain_height(sh.anchor.x, sh.anchor.y);
+            let root = Mat4::from_translation(vec3(sh.anchor.x, gy, sh.anchor.y))
+                * Mat4::from_rotation_y(sh.yaw);
+            mat.set_uniform("u_part_mat", root);
+            draw_mesh(&self.sheep_rig.body);
+            let graze = 0.28 + ((t * 0.85 + sh.phase).sin() * 0.5 + 0.5) * 0.45;
+            let hm = root
+                * Mat4::from_translation(vec3(0.0, 0.62, 0.38))
+                * Mat4::from_rotation_x(graze);
+            mat.set_uniform("u_part_mat", hm);
+            draw_mesh(&self.sheep_rig.head);
+            for (lx, lz) in [(-0.16, 0.24), (0.16, 0.24), (-0.16, -0.24), (0.16, -0.24)] {
+                let lm = root * Mat4::from_translation(vec3(lx, 0.42, lz));
+                mat.set_uniform("u_part_mat", lm);
+                draw_mesh(&self.sheep_rig.leg);
             }
         }
 

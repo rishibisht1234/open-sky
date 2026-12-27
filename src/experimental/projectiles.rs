@@ -1003,6 +1003,120 @@ impl ProjectileWorld {
         );
     }
 
+    /// Swept collision pass for active player projectiles against regional enemies & weak points.
+    pub fn sweep_enemies(
+        &mut self,
+        enemies: &mut crate::enemy_manager::EnemyManager,
+    ) -> (Vec<crate::enemy_manager::EnemyHitFeedback>, Vec<ExplosionEvent>) {
+        use crate::enemy_manager::EnemyDamageSource;
+        let mut hits = Vec::new();
+        let mut explosions = Vec::new();
+        let mut pending_bursts: Vec<(Vec3, Color, f32, usize, f32)> = Vec::new();
+        let mut pending_explosions: Vec<(Vec3, f32, f32, ExplosionKind)> = Vec::new();
+        let mut pending_water: Vec<(Vec3, f32, bool)> = Vec::new();
+
+        for p in &mut self.items {
+            if !p.alive || p.stuck {
+                continue;
+            }
+            if let Some((eidx, hit_pos, weak_point)) = enemies.sweep_hit(p.prev_pos, p.position, p.radius) {
+                let src = match p.kind {
+                    ProjectileKind::Bullet => EnemyDamageSource::Ballistic { damage: p.damage },
+                    ProjectileKind::Arrow => EnemyDamageSource::Arrow {
+                        damage: p.damage,
+                        power: p.power,
+                    },
+                    ProjectileKind::ArcaneOrb => EnemyDamageSource::Arcane {
+                        damage: p.damage,
+                        power: p.power,
+                    },
+                    ProjectileKind::SpellOrb => EnemyDamageSource::Fire {
+                        damage: p.damage,
+                        power: p.power,
+                    },
+                    ProjectileKind::SunBolt => EnemyDamageSource::Solar {
+                        damage: p.damage,
+                        power: p.power,
+                    },
+                };
+                if let Some(fb) = enemies.apply_damage(eidx, src, hit_pos, weak_point) {
+                    if fb.aquatic {
+                        pending_water.push((hit_pos, 0.85, matches!(p.kind, ProjectileKind::ArcaneOrb)));
+                    }
+                    match p.kind {
+                        ProjectileKind::Bullet => {
+                            p.alive = false;
+                            let col = if fb.armored {
+                                rgb(212, 224, 240)
+                            } else if fb.weak_point {
+                                rgb(255, 236, 128)
+                            } else {
+                                fb.color
+                            };
+                            pending_bursts.push((hit_pos, col, 1.35, 10, 0.34));
+                        }
+                        ProjectileKind::Arrow => {
+                            if fb.armored && !fb.weak_point {
+                                // Deflect arrow off heavy stone/shell armor!
+                                p.velocity = -p.velocity * 0.35 + vec3(0.0, 2.5, 0.0);
+                                pending_bursts.push((hit_pos, rgb(255, 232, 168), 1.2, 8, 0.30));
+                            } else {
+                                p.alive = false;
+                                pending_bursts.push((hit_pos, fb.color, 1.65, 12, 0.42));
+                            }
+                        }
+                        ProjectileKind::ArcaneOrb => {
+                            p.alive = false;
+                            let rad = lerp(2.4, 4.6, p.power);
+                            pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Magic));
+                            explosions.push(ExplosionEvent {
+                                pos: hit_pos,
+                                radius: rad,
+                                power: p.power,
+                                kind: ExplosionKind::Magic,
+                            });
+                        }
+                        ProjectileKind::SpellOrb => {
+                            p.alive = false;
+                            let rad = lerp(2.8, 5.2, p.power);
+                            pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Fire));
+                            explosions.push(ExplosionEvent {
+                                pos: hit_pos,
+                                radius: rad,
+                                power: p.power,
+                                kind: ExplosionKind::Fire,
+                            });
+                        }
+                        ProjectileKind::SunBolt => {
+                            p.alive = false;
+                            let rad = lerp(3.6, 6.2, p.power);
+                            pending_explosions.push((hit_pos, rad, p.power.max(0.75), ExplosionKind::Fire));
+                            explosions.push(ExplosionEvent {
+                                pos: hit_pos,
+                                radius: rad,
+                                power: p.power.max(0.75),
+                                kind: ExplosionKind::Fire,
+                            });
+                        }
+                    }
+                    hits.push(fb);
+                }
+            }
+        }
+
+        for (pos, col, rad, sparks, dur) in pending_bursts {
+            self.spawn_burst(pos, col, rad, sparks, dur);
+        }
+        for (pos, rad, pow, kind) in pending_explosions {
+            self.spawn_layered_explosion(kind, pos, rad, pow);
+        }
+        for (pos, inten, mg) in pending_water {
+            self.spawn_water_splash(pos, inten, mg);
+        }
+        self.items.retain(|p| p.alive);
+        (hits, explosions)
+    }
+
     pub fn update<F>(
         &mut self,
         dt: f32,

@@ -766,6 +766,10 @@ pub struct WeaponView3D {
 }
 
 impl WeaponView3D {
+    pub fn shared_material(&self) -> Option<&Material> {
+        self.mat.as_ref()
+    }
+
     pub fn new() -> Self {
         let mat = match load_material(
             ShaderSource::Glsl {

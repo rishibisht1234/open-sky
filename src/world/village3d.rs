@@ -85,10 +85,21 @@ fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 }
 
 /// Returns `true` if a meadow grass blade or wildflower may grow cleanly at `(x, z)`
-/// (keeping pond water, stepping-stone paths, bench nook, and house interior clear!).
+/// (keeping pond water, Crystal Lake, Forest pool, Sanctuary pond, stepping-stone paths & house clear!).
 pub fn is_clear_for_grass(x: f32, z: f32) -> bool {
     // Exclude pond interior & wet shoreline margin.
     if pond_signed_dist(x, z) < 0.75 {
+        return false;
+    }
+    if crate::regions::crystal_lake_signed_dist(x, z) < 1.2
+        && crate::regions::crystal_lake_island_dist(x, z) > 0.2
+    {
+        return false;
+    }
+    if crate::regions::sanctuary_pond_signed_dist(x, z) < 0.8 {
+        return false;
+    }
+    if crate::regions::forest_pool_signed_dist(x, z) < 0.6 {
         return false;
     }
 
@@ -115,6 +126,16 @@ pub fn is_clear_for_grass(x: f32, z: f32) -> bool {
 
     // Exclude wooden bench spot overlooking the pond.
     if (x - 8.6).powi(2) + (z + 6.4).powi(2) < 2.2 * 2.2 {
+        return false;
+    }
+
+    // Exclude Village Square stone plaza & fountain (24, -24).
+    if (x - 24.0).powi(2) + (z + 24.0).powi(2) < 6.4 * 6.4 {
+        return false;
+    }
+
+    // Exclude Forgotten Ruins carved stone courtyard (-68, -124).
+    if (x + 68.0).powi(2) + (z + 124.0).powi(2) < 11.4 * 11.4 {
         return false;
     }
 
@@ -219,6 +240,7 @@ fn push_garden_bloom(verts: &mut Vec<Vertex>, inds: &mut Vec<u16>, x: f32, z: f3
 pub struct Village3D {
     house: House3D,
     pond: Pond3D,
+    landmarks: crate::world_landmarks3d::WorldLandmarks3D,
     details_mesh: Mesh,
     details_mat: Option<Material>,
 }
@@ -340,6 +362,7 @@ impl Village3D {
         Self {
             house: House3D::new(),
             pond: Pond3D::new(),
+            landmarks: crate::world_landmarks3d::WorldLandmarks3D::new(),
             details_mesh: Mesh {
                 vertices: verts,
                 indices: inds,
@@ -377,5 +400,17 @@ impl Village3D {
 
         // 3. Natural pond, reeds, lily pads, lotus flowers & dusk fireflies.
         self.pond.draw(cam, sun_dir, t, wind, pal);
+
+        // 4. Expanded 8-region countryside landmarks, windmills, lakes, ruins & sanctuary!
+        //    (Pass details_mat while uniforms are fresh so everything gets warm Ghibli shading.)
+        if let Some(mat) = &self.details_mat {
+            mat.set_uniform("u_cam_pos", cam.position);
+            mat.set_uniform("u_horizon_fog", color_to_vec4(pal.sky_horizon));
+            mat.set_uniform("u_shadow_tint", color_to_vec4(pal.shadow_tint));
+            mat.set_uniform("u_sun_core", color_to_vec4(pal.sun_core));
+            mat.set_uniform("u_sun_dir", sun_dir);
+            mat.set_uniform("u_daylight", pal.daylight);
+        }
+        self.landmarks.draw(self.details_mat.as_ref(), t, wind, pal);
     }
 }

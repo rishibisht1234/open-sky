@@ -30,6 +30,7 @@ A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with *
 | **`B`** *(or Wind pill)* | Cycle **Calm -> Breeze -> Gust** (shakes loose extra leaves from nearby trees!) |
 | **`H`** *(or **Zen** pill)* | Hide / show the frosted-glass HUD |
 | **`G`** *(or top-right mode pill)* | Switch between **Zen** and **Experimental** modes |
+| **`N`** *(or **Map** pill)* | Open / close the hand-painted **World Map** (Scroll/`+`/`-` zoom, drag pan, fog-of-war) |
 | **`M`** *(or **SFX** pill)* | Mute / unmute procedural sound effects |
 | **`V`** | Toggle between **3D World** and the original **2D Illustrated Scene** |
 
@@ -72,10 +73,13 @@ src/
   core/
     palette.rs            # Shared time-of-day palettes, color math, 2D gradient/glass helpers
     hud.rs                # Shared frosted-glass HUD, sky scrubber, wind cycle & Zen mode
+    world_map.rs          # Hand-painted parchment Valley Map (`N`), zoom/pan & progressive fog-of-war
     camera3d.rs           # Smooth Y-up FPS camera, pointer lock + drag fallback, recoil & ADS FOV
 
   world/
-    world3d.rs            # 3D valley terrain chunks, sky dome + crescent moon, scene orchestrator
+    regions.rs            # 8 interconnected regions, Crystal Lake/pool bounds, trails & discovery
+    world_landmarks3d.rs  # Cottages, windmills, fountain, ruins, crystals, waterfalls, shrine & trails
+    world3d.rs            # Expanded 620x620 terrain, biome tinting, sky dome & scene orchestrator
     sky3d.rs              # 22 puffy 3D clouds, twinkling star sphere, shooting stars, 20 birds
     mountains3d.rs        # 3 concentric 360° ridged alpine mountain rings with snow & mist
     foliage3d.rs          # Batched 3D grass wind shader, cupped wildflowers, mossy river stones

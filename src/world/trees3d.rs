@@ -624,6 +624,43 @@ impl Trees3D {
             }
         }
 
+        // --- Regional signature groves & trees across the 8-region countryside! ---
+        // 1. Lone landmark tree cresting Whispering Meadow hill (-32, 76).
+        grove_specs.push((-32.0, 76.0, 1.65));
+        // 2. Pine cluster crowning Crystal Lake's central island (106.5, -31.0).
+        for &(ix, iz, sc) in &[(105.0, -30.5, 1.25), (107.8, -32.2, 1.05), (106.8, -28.6, 0.92)] {
+            grove_specs.push((ix, iz, sc));
+        }
+        // 3. Ancient Forest dense woodland ringing (-96, -40) while keeping the hidden pool clear!
+        for k in 0..34u32 {
+            let sd = 0xAF00 + k.wrapping_mul(313);
+            let a = hash_u32(sd ^ 1) * std::f32::consts::TAU;
+            let r = 13.0 + hash_u32(sd ^ 2) * 38.0;
+            let tx = -96.0 + a.cos() * r;
+            let tz = -40.0 + a.sin() * r;
+            if crate::regions::forest_pool_signed_dist(tx, tz) > 2.8 {
+                grove_specs.push((tx, tz, lerp(1.18, 1.88, hash_u32(sd ^ 3))));
+            }
+        }
+        // 4. Highland Mountains alpine pine belt framing the north lookout ridge.
+        for k in 0..18u32 {
+            let sd = 0xE100 + k.wrapping_mul(401);
+            let tx = -24.0 + hash_u32(sd ^ 1) * 92.0;
+            let tz = -112.0 - hash_u32(sd ^ 2) * 66.0;
+            if (tx - 14.0).powi(2) + (tz + 130.0).powi(2) > 10.0 * 10.0 {
+                grove_specs.push((tx, tz, lerp(1.05, 1.65, hash_u32(sd ^ 3))));
+            }
+        }
+        // 5. Sacred ancient Sanctuary tree sheltering the northern rim of the hidden clearing.
+        grove_specs.push((-144.0, -135.5, 2.05));
+        for k in 0..10u32 {
+            let a = k as f32 / 10.0 * std::f32::consts::TAU;
+            if a.abs() < 0.35 {
+                continue; // Keep east trail entrance through torii gate open!
+            }
+            grove_specs.push((-144.0 + a.cos() * 20.0, -124.0 + a.sin() * 20.0, 1.38));
+        }
+
         for (i, (gx, gz, sc)) in grove_specs.into_iter().enumerate() {
             build_grove_tree(
                 &mut bark_batches,

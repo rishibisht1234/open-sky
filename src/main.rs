@@ -5,6 +5,8 @@ mod camera3d;
 mod hud;
 #[path = "core/palette.rs"]
 mod palette;
+#[path = "core/world_map.rs"]
+mod world_map;
 
 // 3D Ghibli countryside world
 #[path = "world/animals3d.rs"]
@@ -21,6 +23,8 @@ mod particles3d;
 mod player_body3d;
 #[path = "world/pond3d.rs"]
 mod pond3d;
+#[path = "world/regions.rs"]
+mod regions;
 #[path = "world/sky3d.rs"]
 mod sky3d;
 #[path = "world/trees3d.rs"]
@@ -29,6 +33,8 @@ mod trees3d;
 mod village3d;
 #[path = "world/world3d.rs"]
 mod world3d;
+#[path = "world/world_landmarks3d.rs"]
+mod world_landmarks3d;
 
 // Articulated 3D countryside characters & dialogue
 #[path = "characters/character_animation.rs"]
@@ -41,6 +47,14 @@ mod interaction;
 // Experimental Mode (weapons, fireball/arrow VFX, range targets & procedural SFX)
 #[path = "experimental/combat.rs"]
 mod combat;
+#[path = "experimental/enemy_ai.rs"]
+mod enemy_ai;
+#[path = "experimental/enemy_manager.rs"]
+mod enemy_manager;
+#[path = "experimental/enemy_registry.rs"]
+mod enemy_registry;
+#[path = "experimental/enemy_render3d.rs"]
+mod enemy_render3d;
 #[path = "experimental/game_mode.rs"]
 mod game_mode;
 #[path = "experimental/magic.rs"]
@@ -107,6 +121,8 @@ async fn main() {
     let mut sfx = sound_fx::SoundFx::load().await;
     let mut hud_state = hud::HudState::default();
     let mut dialogue = interaction::DialogueState::default();
+    let mut discovery = regions::DiscoveryState::default();
+    let mut map_state = world_map::WorldMapState::default();
 
     let start_xz = vec2(0.0, 22.0);
     let mut cam3d = camera3d::FirstPersonCamera::new(start_xz, world3d::terrain_height(start_xz.x, start_xz.y));
@@ -163,6 +179,16 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::M) {
             sfx.toggle_mute();
+        }
+        if is_key_pressed(KeyCode::N) {
+            map_state.toggle();
+            if map_state.open {
+                cam3d.release_cursor();
+            }
+            sfx.play_ui_switch();
+        }
+        if map_state.open && is_key_pressed(KeyCode::Escape) {
+            map_state.open = false;
         }
 
         // Keyboard controls (1-4 sky presets stay Zen-only so Experimental can use 1-3 for slots).
@@ -230,9 +256,10 @@ async fn main() {
 
         let show_mode_pill = experience_mode.is_experimental() || show_hud;
         let over_mode_pill = show_mode_pill && game_mode::is_over_mode_switcher(w, mouse);
+        let over_map_pill = show_mode_pill && world_map::is_over_map_pill(w, mouse);
         let over_zen_hud = experience_mode.is_zen()
             && (hud::is_over_hud(w, h, mouse, show_hud) || hud_state.dragging_scrubber);
-        let over_hud = over_zen_hud || over_mode_pill;
+        let over_hud = over_zen_hud || over_mode_pill || over_map_pill || map_state.open;
 
         // Experimental mode state updates (cleanly suspended in Zen Mode).
         let was_grabbed_frame = cam3d.cursor_grabbed;
@@ -264,15 +291,16 @@ async fn main() {
                 cam3d.release_cursor();
             }
 
-            // Update free-look camera (Esc releases cursor; clicking sky captures when not in dialogue).
+            // Update free-look camera (Esc releases cursor; clicking sky captures when not in dialogue or map).
             let dialogue_open = experience_mode.is_zen() && dialogue.is_open();
             cam3d.update(
                 dt,
                 world3d::terrain_height,
                 world3d::WORLD_MAX_RADIUS,
                 over_hud || dialogue_open,
-                hud_state.dragging_scrubber || dialogue_open,
+                hud_state.dragging_scrubber || dialogue_open || map_state.open,
             );
+            discovery.update(cam3d.position, dt);
 
             // Press F (or click while cursor is already locked) to release a 3D seed/petal burst in Zen Mode.
             if experience_mode.is_zen()
@@ -499,8 +527,15 @@ async fn main() {
             experimental.draw_hud(w, h, mode_3d, cam3d.cursor_grabbed, &cam3d, &pal);
         }
 
-        // 8. Top-right ExperienceMode selector (`Zen | Experimental`), hidden only in pure Zen UI-hide mode.
+        // 8. Top-right ExperienceMode selector (`Zen | Experimental`) + `Map` pill (`N` key).
         if show_mode_pill {
+            if map_state.draw_pill(w, mouse, ui_clicked) {
+                map_state.toggle();
+                if map_state.open {
+                    cam3d.release_cursor();
+                }
+                sfx.play_ui_switch();
+            }
             let switched = game_mode::draw_mode_switcher(
                 &mut experience_mode,
                 &mut mode_slide_visual,
@@ -522,6 +557,12 @@ async fn main() {
                 hud_state.interacted = true;
             }
         }
+
+        // 9. Region discovery toast banner & hand-painted parchment world map (`N`).
+        if mode_3d && !map_state.open {
+            discovery.draw_toast(w);
+        }
+        map_state.draw_overlay(w, h, cam3d.position, cam3d.yaw(), &discovery, scroll);
 
         next_frame().await;
     }

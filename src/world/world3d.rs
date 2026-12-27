@@ -13,8 +13,9 @@ use crate::sky3d::Sky3D;
 use crate::trees3d::Trees3D;
 use crate::village3d::Village3D;
 
-pub const TERRAIN_SIZE: f32 = 540.0;
-pub const WORLD_MAX_RADIUS: f32 = 195.0;
+// Expand terrain & playable bounds cleanly across all 8 interconnected Ghibli regions!
+pub const TERRAIN_SIZE: f32 = 620.0;
+pub const WORLD_MAX_RADIUS: f32 = 232.0;
 pub const POND_CENTER: (f32, f32) = (-3.2, -3.2);
 pub const HOUSE_CENTER: (f32, f32) = (20.0, -16.0);
 pub const HOUSE_YAW: f32 = -0.92; // Classic 3/4 view facing south-west toward pond & spawn path
@@ -47,15 +48,21 @@ fn base_meadow_height(x: f32, z: f32) -> f32 {
     let swell_c = (x * 0.082 + 0.7).cos() * (z * 0.076 + 1.4).sin() * 0.38;
 
     let r = (x * x + z * z).sqrt();
-    let rim_t = ((r - 125.0) / 150.0).clamp(0.0, 1.0);
+    let rim_t = ((r - 168.0) / 150.0).clamp(0.0, 1.0);
     let rim_smooth = rim_t * rim_t * (3.0 - 2.0 * rim_t);
     let rim_ridge = 0.65 + 0.35 * ((z.atan2(x) * 3.0 + 0.8).sin() * 0.5 + 0.5);
-    let basin_lift = rim_smooth * 22.0 * rim_ridge;
+    let basin_lift = rim_smooth * 24.0 * rim_ridge;
 
-    let north_hill = ((-z - 22.0) * 0.016).clamp(0.0, 1.0);
-    let north_lift = north_hill * north_hill * 3.6 * (1.0 - ((x * 0.012).abs()).clamp(0.0, 1.0) * 0.45);
+    // Gentle Highland foothills lifting smoothly toward the north observation deck (18, -138).
+    let north_hill = ((-z - 46.0) * 0.011).clamp(0.0, 1.0);
+    let north_lift = north_hill * north_hill * 9.5 * (1.0 - ((x - 18.0).abs() * 0.004).clamp(0.0, 0.55));
 
-    swell_a + swell_b + swell_c + basin_lift + north_lift
+    // Soft elevated overlook crest in Whispering Meadow (-32, 76).
+    let mdx = (x + 32.0) / 48.0;
+    let mdz = (z - 76.0) / 44.0;
+    let meadow_hill = (-(mdx * mdx + mdz * mdz) * 1.4).exp() * 4.4;
+
+    swell_a + swell_b + swell_c + basin_lift + north_lift + meadow_hill
 }
 
 /// Gentle elevated terrace level where the cozy cottage rests.
@@ -97,6 +104,73 @@ pub fn terrain_height(x: f32, z: f32) -> f32 {
             let shore_y = POND_WATER_Y + 0.16;
             y = shore_y + (y - shore_y) * s;
         }
+    }
+
+    // Carve Crystal Lake (102, -28) with a gentle pine island rising near center-east!
+    let lsd = crate::regions::crystal_lake_signed_dist(x, z);
+    if lsd < 9.0 {
+        let isle = crate::regions::crystal_lake_island_dist(x, z);
+        if lsd < 1.2 {
+            let inner = ((1.2 - lsd) / 14.0).clamp(0.0, 1.0);
+            let bed = crate::regions::CRYSTAL_LAKE_WATER_Y - (0.55 + inner * inner * 2.2);
+            let blend = ((1.2 - lsd) / 4.2).clamp(0.0, 1.0);
+            let s = blend * blend * (3.0 - 2.0 * blend);
+            let bank = crate::regions::CRYSTAL_LAKE_WATER_Y + 0.25;
+            y = bank + (bed - bank) * s;
+            if isle < 3.6 {
+                let it = ((3.6 - isle) / 4.8).clamp(0.0, 1.0);
+                let is = it * it * (3.0 - 2.0 * it);
+                let island_y = crate::regions::CRYSTAL_LAKE_WATER_Y + 1.85;
+                y = y + (island_y - y) * is;
+            }
+        } else {
+            let bt = ((lsd - 1.2) / 7.8).clamp(0.0, 1.0);
+            let s = bt * bt * (3.0 - 2.0 * bt);
+            let bank = crate::regions::CRYSTAL_LAKE_WATER_Y + 0.25;
+            y = bank + (y - bank) * s;
+        }
+    }
+
+    // Carve Hidden Sanctuary sacred stone pond (-144, -124) & mossy clearing.
+    let sdx = x - crate::regions::SANCTUARY_POND_CENTER.0;
+    let sdz = z - crate::regions::SANCTUARY_POND_CENTER.1;
+    let s_r = (sdx * sdx + sdz * sdz).sqrt();
+    if s_r < 28.0 {
+        let t = ((s_r - 16.0) / 12.0).clamp(0.0, 1.0);
+        let flat = 1.0 - t * t * (3.0 - 2.0 * t);
+        let glade_y = crate::regions::SANCTUARY_POND_WATER_Y + 0.22;
+        y = y + (glade_y - y) * flat;
+        let psd = crate::regions::sanctuary_pond_signed_dist(x, z);
+        if psd < 0.8 {
+            let depth = ((0.8 - psd) / 4.0).clamp(0.0, 1.0);
+            let bed = crate::regions::SANCTUARY_POND_WATER_Y - (0.35 + depth * 0.9);
+            y = y + (bed - y) * depth;
+        }
+    }
+
+    // Carve Ancient Forest mossy pool (-104, -48).
+    let fsd = crate::regions::forest_pool_signed_dist(x, z);
+    if fsd < 4.5 {
+        if fsd < 0.6 {
+            let inner = ((0.6 - fsd) / 4.5).clamp(0.0, 1.0);
+            let bed = crate::regions::FOREST_POOL_WATER_Y - (0.35 + inner * 0.95);
+            y = crate::regions::FOREST_POOL_WATER_Y + 0.20 + (bed - (crate::regions::FOREST_POOL_WATER_Y + 0.20)) * inner;
+        } else {
+            let bt = ((fsd - 0.6) / 3.9).clamp(0.0, 1.0);
+            let s = bt * bt * (3.0 - 2.0 * bt);
+            let bank = crate::regions::FOREST_POOL_WATER_Y + 0.20;
+            y = bank + (y - bank) * s;
+        }
+    }
+
+    // Gently flatten Forgotten Ruins courtyard (-68, -124) so stone pillars & walls ground cleanly.
+    let rdx = x + 68.0;
+    let rdz = z + 124.0;
+    let r_dist = (rdx * rdx + rdz * rdz).sqrt();
+    if r_dist < 24.0 {
+        let rt = ((r_dist - 12.0) / 12.0).clamp(0.0, 1.0);
+        let flat = 1.0 - rt * rt * (3.0 - 2.0 * rt);
+        y = y + (5.2 - y) * flat;
     }
 
     y
@@ -265,6 +339,19 @@ void main() {
     float crest = clamp((v_world_pos.y + 1.5) / 14.0, 0.0, 1.0);
     base_grass = mix(base_grass, u_grass_tip.rgb, crest * 0.28);
 
+    // Regional biome ground tinting applied to base albedo BEFORE lighting so every region
+    // naturally deepens through Dawn, Noon, Golden Hour, cloud shadows, and Night moonlight.
+    float forest_w = exp(-dot(wp - vec2(-96.0, -40.0), wp - vec2(-96.0, -40.0)) / (58.0 * 58.0));
+    base_grass = mix(base_grass, vec3(0.24, 0.44, 0.26), forest_w * 0.46);
+    float flower_w = exp(-dot(wp - vec2(84.0, 86.0), wp - vec2(84.0, 86.0)) / (52.0 * 52.0));
+    base_grass = mix(base_grass, vec3(0.60, 0.76, 0.34), flower_w * 0.28);
+    float ruins_w = exp(-dot(wp - vec2(-68.0, -124.0), wp - vec2(-68.0, -124.0)) / (36.0 * 36.0));
+    base_grass = mix(base_grass, vec3(0.46, 0.50, 0.43), ruins_w * 0.38);
+    float high_w = smoothstep(8.5, 22.0, v_world_pos.y);
+    base_grass = mix(base_grass, vec3(0.46, 0.54, 0.50), high_w * 0.42);
+    float sanct_w = exp(-dot(wp - vec2(-144.0, -124.0), wp - vec2(-144.0, -124.0)) / (28.0 * 28.0));
+    base_grass = mix(base_grass, vec3(0.36, 0.68, 0.46), sanct_w * 0.38);
+
     // Subtle soft traveling wind-ripple shimmer across the open hills.
     float gust = sin(wp.x * 0.055 - wp.y * 0.038 - u_time * (0.95 + u_wind * 0.55));
     float gust_band = smoothstep(0.35, 0.95, gust * 0.5 + 0.5);
@@ -294,9 +381,36 @@ void main() {
         lit = mix(lit, pebble, shore * 0.90);
     }
 
+    // Warm sandy pebble border inside Crystal Lake shoreline (properly shaded at dusk/night).
+    float lake_d = length(wp - vec2(102.0, -28.0));
+    if (lake_d < 34.0 && v_world_pos.y < 2.25) {
+        float l_shore = 1.0 - smoothstep(1.60, 2.25, v_world_pos.y);
+        vec3 l_sand = mix(vec3(0.62, 0.58, 0.46), vec3(0.22, 0.40, 0.42), smoothstep(1.55, 0.2, v_world_pos.y));
+        l_sand = mix(l_sand, u_shadow_tint.rgb, 0.35 * (1.0 - u_daylight) + 0.22 * (1.0 - light_k));
+        lit = mix(lit, l_sand, l_shore * 0.88);
+    }
+
+    // Soft mossy stone rim around the Ancient Forest pool & Hidden Sanctuary pond.
+    float fpool_d = length(wp - vec2(-104.0, -48.0));
+    if (fpool_d < 10.5 && v_world_pos.y < 2.65) {
+        float f_shore = 1.0 - smoothstep(2.05, 2.65, v_world_pos.y);
+        vec3 f_bank = mix(vec3(0.32, 0.42, 0.30), vec3(0.18, 0.28, 0.26), smoothstep(2.0, 1.0, v_world_pos.y));
+        f_bank = mix(f_bank, u_shadow_tint.rgb, 0.28 * (1.0 - u_daylight));
+        lit = mix(lit, f_bank, f_shore * 0.78);
+    }
+    float spond_d = length(wp - vec2(-144.0, -124.0));
+    if (spond_d < 10.5 && v_world_pos.y < 3.65) {
+        float s_shore = 1.0 - smoothstep(3.10, 3.65, v_world_pos.y);
+        vec3 s_bank = mix(vec3(0.56, 0.58, 0.50), vec3(0.24, 0.44, 0.42), smoothstep(3.05, 2.0, v_world_pos.y));
+        s_bank = mix(s_bank, u_shadow_tint.rgb, 0.28 * (1.0 - u_daylight));
+        lit = mix(lit, s_bank, s_shore * 0.80);
+    }
+
     // Soft atmospheric horizon fog melting distant terrain gently into the sky.
-    float fog = smoothstep(90.0, 275.0, dist);
-    vec3 col = mix(lit, u_horizon_fog.rgb, fog * 0.90);
+    // Extended slightly for the wider 8-region countryside so Crystal Lake & Highlands read clearly!
+
+    float fog = smoothstep(135.0, 345.0, dist);
+    vec3 col = mix(lit, u_horizon_fog.rgb, fog * 0.86);
 
     gl_FragColor = vec4(col, 1.0);
 }

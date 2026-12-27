@@ -8,6 +8,8 @@ use macroquad::prelude::*;
 
 use crate::camera3d::FirstPersonCamera;
 use crate::combat::CombatState;
+use crate::enemy_manager::{AreaEffectKind, EnemyHitFeedback, EnemyManager};
+use crate::enemy_render3d::{draw_enemy_hud, EnemyRender3D};
 use crate::interaction_mgr::InteractionManager;
 use crate::magic::AbilityManager;
 use crate::materials::EnvironmentalReaction;
@@ -166,6 +168,8 @@ pub struct ExperimentalState {
     pub surface_fx: SurfaceFx,
     pub props: Props3D,
     pub projectiles: ProjectileWorld,
+    pub enemies: EnemyManager,
+    enemy_render: EnemyRender3D,
     anim: WeaponAnimState,
     view3d: WeaponView3D,
     pub ads_ratio: f32,
@@ -194,6 +198,8 @@ impl ExperimentalState {
             surface_fx: SurfaceFx::new(),
             props: Props3D::new(),
             projectiles: ProjectileWorld::new(),
+            enemies: EnemyManager::new(),
+            enemy_render: EnemyRender3D::new(),
             anim: WeaponAnimState::new(),
             view3d: WeaponView3D::new(),
             ads_ratio: 0.0,
@@ -233,6 +239,7 @@ impl ExperimentalState {
         self.props.spawn_sandbox_props(&terrain_height_at);
         self.magic.reset_transient();
         self.projectiles.clear();
+        self.enemies.reset();
         self.anim.reset(self.weapons.active().map(|s| s.category).unwrap_or(WeaponCategory::Gun));
         self.ads_ratio = 0.0;
         self.combo_streak = 0;
@@ -256,6 +263,7 @@ impl ExperimentalState {
         self.surface_fx.clear();
         self.magic.reset_transient();
         self.projectiles.clear();
+        self.enemies.reset();
         self.anim.reset(self.weapons.active().map(|s| s.category).unwrap_or(WeaponCategory::Gun));
         self.ads_ratio = 0.0;
         self.combo_streak = 0;
@@ -368,8 +376,10 @@ impl ExperimentalState {
             self.combat.reset_all_targets();
             self.surface_fx.clear();
             self.props.reset_all();
+            self.enemies.reset();
+            self.combat.player_health.restore_full();
             sfx.play_ui_switch();
-            self.status_note = "Sandbox targets, props, marks & arrows reset!";
+            self.status_note = "Sandbox targets, enemies & guardians reset!";
             self.status_timer = 1.6;
         }
 
@@ -442,6 +452,7 @@ impl ExperimentalState {
                     self.projectiles.spawn_muzzle_smoke(muzzle, fwd, 2);
                     self.anim.add_kick(0.045, 0.09);
                     cam.add_recoil(lerp(0.016, 0.009, self.ads_ratio), ((get_time() as f32 * 97.0).sin()) * 0.003);
+                    self.enemies.notify_sound(cam.position, 44.0);
                     sfx.play_gun_fire();
                 }
                 WeaponAction::ReleaseArrow {
@@ -587,6 +598,15 @@ impl ExperimentalState {
                     0.82,
                 );
                 self.pending_world_blasts.push((burst_pos, max_r * 0.75, 0.55 + 0.45 * cast.charge_ratio, true));
+                let gust_enemy_hits = self.enemies.apply_area_effect(
+                    burst_pos,
+                    max_r,
+                    AreaEffectKind::GustPulse,
+                    cast.charge_ratio,
+                );
+                for fb in gust_enemy_hits {
+                    self.handle_enemy_hit_feedback(fb, cam.position, sfx);
+                }
                 let mut gust_hits = Vec::new();
                 for (ti, target) in self.combat.targets.iter().enumerate() {
                     if !target.active() {
@@ -637,9 +657,14 @@ impl ExperimentalState {
         }
 
         // Advance projectiles, check swept hits, trigger fireball & chain-reaction barrel explosions!
-        let (hits, explosions, world_events, arrow_embeds, prop_hits, casing_bounced) = self
+        let (hits, mut explosions, world_events, arrow_embeds, prop_hits, casing_bounced) = self
             .projectiles
             .update(dt, &self.combat.targets, &self.props, &self.interactions, &terrain_height_at);
+        let (enemy_proj_hits, enemy_explosions) = self.projectiles.sweep_enemies(&mut self.enemies);
+        for fb in enemy_proj_hits {
+            self.handle_enemy_hit_feedback(fb, cam.position, sfx);
+        }
+        explosions.extend(enemy_explosions);
         if casing_bounced {
             sfx.play_casing_clink();
         }
@@ -772,6 +797,46 @@ impl ExperimentalState {
         }
         self.process_explosions(pending_chain, cam, sfx);
 
+        // Update regional enemy ecosystem, guardians, hazards, and player damage/recovery.
+        let (player_hits, enemy_world_fx, status_kills) = self.enemies.update(
+            dt,
+            get_time() as f32,
+            cam.position,
+            &terrain_height_at,
+        );
+        for fb in status_kills {
+            self.handle_enemy_hit_feedback(fb, cam.position, sfx);
+        }
+        for fx in enemy_world_fx {
+            if fx.is_water {
+                self.projectiles.spawn_water_splash(fx.pos, (fx.radius * 0.45).clamp(0.4, 1.4), fx.is_magic);
+                sfx.play_water_splash(cam.position, fx.pos, 0.75);
+            } else {
+                self.projectiles.spawn_burst(fx.pos, fx.color, fx.radius, 12, 0.55);
+            }
+        }
+        for phit in player_hits {
+            self.combat.player_health.apply_damage(phit.damage);
+            self.combat.damage_flash = 0.65;
+            cam.position.x += phit.knockback.x * 0.06;
+            cam.position.z += phit.knockback.z * 0.06;
+            cam.add_shake(phit.shake * 0.12);
+            sfx.play_wood_thud(cam.position, cam.position, 0.85);
+            if !self.combat.player_health.is_alive() {
+                // Gentle respawn at the safe Old Countryside Village square.
+                let ry = terrain_height_at(0.0, 22.0);
+                cam.position = vec3(0.0, ry + cam.eye_height, 22.0);
+                self.combat.player_health.restore_full();
+                self.magic.energy = self.magic.max_energy;
+                self.status_note = "Returned to Old Countryside Village to recover!";
+                self.status_timer = 3.5;
+                break;
+            }
+        }
+        if self.enemies.player_regen_delay <= 0.0 && self.combat.player_health.current < self.combat.player_health.max {
+            self.combat.player_health.heal(dt * 5.0);
+        }
+
         for pop in &mut self.popups {
             pop.age += dt;
             pop.pos.y += dt * 1.15;
@@ -823,6 +888,15 @@ impl ExperimentalState {
                 _ => sfx.play_explosion(exp_power),
             }
             self.pending_world_blasts.push((exp_pos, exp_radius, exp_power, kind == ExplosionKind::Magic));
+            self.enemies.notify_sound(exp_pos, exp_radius * 6.0);
+            let area_kind = match kind {
+                ExplosionKind::Magic => AreaEffectKind::ArcaneExplosion,
+                _ => AreaEffectKind::FireExplosion,
+            };
+            let splash_enemy_hits = self.enemies.apply_area_effect(exp_pos, exp_radius, area_kind, exp_power);
+            for fb in splash_enemy_hits {
+                self.handle_enemy_hit_feedback(fb, cam.position, sfx);
+            }
             for pre in self.props.apply_blast(exp_pos, exp_radius, exp_power) {
                 self.interactions.enqueue(pre.event);
                 if pre.broke {
@@ -950,9 +1024,74 @@ impl ExperimentalState {
             pal,
         );
         self.view3d.draw_props(&self.props, cam, sun_dir, pal);
+        self.enemy_render.draw_world(
+            &self.enemies,
+            cam,
+            sun_dir,
+            t,
+            pal,
+            self.view3d.shared_material(),
+        );
         self.projectiles.draw_surface_marks(&self.surface_fx.marks, t);
         self.surface_fx.draw_3d(t);
         self.projectiles.draw_3d(cam, t);
+    }
+
+    fn handle_enemy_hit_feedback(&mut self, fb: EnemyHitFeedback, cam_pos: Vec3, sfx: &SoundFx) {
+        self.combat.hit_marker_timer = 0.22;
+        self.combat.hit_marker_strong = fb.weak_point || fb.killed;
+        self.combat.score_hits = self.combat.score_hits.saturating_add(1);
+        self.combo_timer = 4.2;
+
+        if fb.killed {
+            self.combo_streak = self.combo_streak.saturating_add(1);
+            self.score_points = self.score_points.saturating_add(fb.reward_score);
+            if self.score_points > self.best_score && !self.challenge_active {
+                self.best_score = self.score_points;
+            }
+            self.weapons.add_reserve_ammo(if fb.guardian_killed { 36 } else { 8 });
+            self.magic.energy = (self.magic.energy + if fb.guardian_killed { 100.0 } else { 18.0 }).min(self.magic.max_energy);
+            if fb.guardian_killed {
+                self.combat.player_health.restore_full();
+                sfx.play_brass_bell(cam_pos, fb.pos);
+                self.status_note = "Regional Guardian defeated! Full HP & EN restored!";
+                self.status_timer = 4.0;
+            } else {
+                sfx.play_target_break();
+            }
+            self.spawn_popup(
+                fb.pos + vec3(0.0, 0.7, 0.0),
+                format!("{} +{}", fb.species_name, fb.reward_score),
+                rgb(255, 224, 124),
+                1.35,
+            );
+        } else {
+            if fb.armored {
+                sfx.play_metal_ricochet(cam_pos, fb.pos, 0.65);
+                self.spawn_popup(
+                    fb.pos + vec3(0.0, 0.45, 0.0),
+                    format!("ARMORED -{:.0}", fb.damage),
+                    rgb(184, 206, 226),
+                    0.85,
+                );
+            } else if fb.weak_point {
+                sfx.play_target_hit();
+                self.spawn_popup(
+                    fb.pos + vec3(0.0, 0.55, 0.0),
+                    format!("WEAK POINT -{:.0}!", fb.damage),
+                    rgb(255, 236, 118),
+                    1.05,
+                );
+            } else {
+                sfx.play_target_hit();
+                self.spawn_popup(
+                    fb.pos + vec3(0.0, 0.4, 0.0),
+                    format!("-{:.0}", fb.damage),
+                    fb.color,
+                    0.75,
+                );
+            }
+        }
     }
 
     pub fn draw_hud(&self, w: f32, h: f32, mode_3d: bool, cursor_grabbed: bool, cam: &FirstPersonCamera, pal: &Palette) {
@@ -1262,6 +1401,11 @@ impl ExperimentalState {
                 13.0,
                 with_alpha(rgb(252, 248, 240), 0.94 * alpha),
             );
+        }
+
+        // 7. Regional enemy health bars, Guardian boss bar, region danger badge & damage vignette.
+        if mode_3d {
+            draw_enemy_hud(&self.enemies, cam, self.combat.damage_flash, w, h);
         }
     }
 }

@@ -250,12 +250,12 @@ impl Mountains3D {
         };
 
         let rings = vec![
-            // Far grand snow-capped alpine horizon ring.
-            build_mountain_ring(410.0, 520.0, 650.0, -8.0, 158.0, 1.35, 1.48, 160, 0.92, 0.44, 0.34, 0),
+            // Far grand snow-capped alpine horizon ring framing the expanded 8-region valley.
+            build_mountain_ring(485.0, 610.0, 760.0, -8.0, 178.0, 1.35, 1.48, 160, 0.92, 0.44, 0.34, 0),
             // Mid misty alpine ridge ring.
-            build_mountain_ring(280.0, 355.0, 445.0, -6.0, 96.0, 4.75, 1.28, 144, 0.56, 0.40, 0.22, 1),
-            // Near rolling green foothill ring cradling the valley.
-            build_mountain_ring(190.0, 240.0, 305.0, -4.0, 44.0, 9.10, 1.08, 128, 0.0, 0.34, 0.14, 2),
+            build_mountain_ring(340.0, 425.0, 520.0, -6.0, 108.0, 4.75, 1.28, 144, 0.56, 0.40, 0.22, 1),
+            // Near rolling green foothill ring cradling all 8 regions cleanly.
+            build_mountain_ring(238.0, 290.0, 360.0, -4.0, 50.0, 9.10, 1.08, 128, 0.0, 0.34, 0.14, 2),
         ];
 
         Self { rings, mat }
