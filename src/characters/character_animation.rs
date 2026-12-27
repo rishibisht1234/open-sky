@@ -66,6 +66,9 @@ pub struct CharacterAgent {
     blink_timer: f32,
     blink_dur: f32,
     head_look_target: f32,
+    alert_timer: f32,
+    alert_pos: Vec2,
+    alert_step_back: bool,
 }
 
 fn wrap_angle(mut a: f32) -> f32 {
@@ -98,6 +101,20 @@ impl CharacterAgent {
             blink_timer: 2.5 + (phase % 2.5),
             blink_dur: 0.0,
             head_look_target: 0.0,
+            alert_timer: 0.0,
+            alert_pos: Vec2::ZERO,
+            alert_step_back: false,
+        }
+    }
+
+    /// Gently startles an NPC: they glance toward loud impacts & step back safely from blasts.
+    pub fn react_to_sound(&mut self, pos: Vec3, radius: f32, loudness: f32) {
+        let p2 = vec2(pos.x, pos.z);
+        let d = (self.pos - p2).length();
+        if d <= radius {
+            self.alert_timer = self.alert_timer.max(1.6 + 1.2 * loudness);
+            self.alert_pos = p2;
+            self.alert_step_back = loudness >= 0.78 && d < 9.5;
         }
     }
 
@@ -115,8 +132,23 @@ impl CharacterAgent {
         // 1. High-level state & waypoint progression.
         if talking_to_this {
             self.state = AnimState::Talk;
+            self.alert_timer = 0.0;
             if dist_player > 0.25 {
                 self.target_yaw = to_player.x.atan2(to_player.y);
+            }
+        } else if self.alert_timer > 0.0 {
+            self.alert_timer = (self.alert_timer - dt).max(0.0);
+            let to_sound = self.alert_pos - self.pos;
+            if to_sound.length_squared() > 0.04 {
+                self.target_yaw = to_sound.x.atan2(to_sound.y);
+            }
+            self.head_look_target = 0.0;
+            if self.alert_step_back && to_sound.length() < 9.8 {
+                self.state = AnimState::Walk;
+                let away = (-to_sound).normalize_or(Vec2::X);
+                self.pos += away * (self.walk_speed * 1.15 * dt);
+            } else {
+                self.state = AnimState::Idle;
             }
         } else if self.waypoints.len() >= 2 {
             if self.pause_timer > 0.0 {

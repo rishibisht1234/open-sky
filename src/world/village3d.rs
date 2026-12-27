@@ -354,8 +354,8 @@ impl Village3D {
         self.pond.update(dt);
     }
 
-    pub fn trigger_pond_ripple(&mut self, pos: Vec3, strength: f32) {
-        self.pond.trigger_ripple(pos, strength);
+    pub fn trigger_pond_ripple(&mut self, pos: Vec3, strength: f32, is_magic: bool) {
+        self.pond.trigger_ripple(pos, strength, is_magic);
     }
 
     pub fn draw(&mut self, cam: &FirstPersonCamera, sun_dir: Vec3, t: f32, wind: f32, pal: &Palette) {

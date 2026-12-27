@@ -1175,6 +1175,27 @@ impl WeaponView3D {
             }
         }
     }
+
+    /// Reuses `VIEW_MAT` to render interactive physics playground props (0 new pipelines!).
+    pub fn draw_props(
+        &self,
+        props: &crate::props3d::Props3D,
+        cam: &FirstPersonCamera,
+        sun_dir: Vec3,
+        pal: &Palette,
+    ) {
+        let Some(mat) = &self.mat else { return };
+        mat.set_uniform("u_cam_pos", cam.position);
+        mat.set_uniform("u_cam_pos_f", cam.position);
+        mat.set_uniform("u_horizon_fog", color_to_vec4(pal.sky_horizon));
+        mat.set_uniform("u_shadow_tint", color_to_vec4(pal.shadow_tint));
+        mat.set_uniform("u_sun_core", color_to_vec4(pal.sun_core));
+        mat.set_uniform("u_sun_dir", sun_dir);
+        mat.set_uniform("u_daylight", pal.daylight);
+        gl_use_material(mat);
+        props.draw_with_material(mat);
+        gl_use_default_material();
+    }
 }
 
 impl WeaponCategory {

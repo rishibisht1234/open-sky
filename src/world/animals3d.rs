@@ -204,6 +204,7 @@ struct DogState {
     walk_blend: f32,
     cycle: f32,
     wag_phase: f32,
+    alert_timer: f32,
 }
 
 // --- 2. Pond Ducks ---
@@ -243,6 +244,7 @@ struct DuckState {
     speed: f32,
     phase: f32,
     pekin: bool,
+    spook_timer: f32,
 }
 
 // --- 3. Fluffy Pond Chicks ---
@@ -430,12 +432,13 @@ impl Animals3D {
                 walk_blend: 0.0,
                 cycle: 0.0,
                 wag_phase: 0.0,
+                alert_timer: 0.0,
             },
             duck_pekin: build_duck_rig(true),
             duck_mallard: build_duck_rig(false),
             ducks: [
-                DuckState { angle: 0.8, radius_x: 3.4, radius_z: 2.6, speed: 0.24, phase: 0.2, pekin: true },
-                DuckState { angle: 3.6, radius_x: 4.5, radius_z: 3.3, speed: -0.19, phase: 1.9, pekin: false },
+                DuckState { angle: 0.8, radius_x: 3.4, radius_z: 2.6, speed: 0.24, phase: 0.2, pekin: true, spook_timer: 0.0 },
+                DuckState { angle: 3.6, radius_x: 4.5, radius_z: 3.3, speed: -0.19, phase: 1.9, pekin: false, spook_timer: 0.0 },
             ],
             chick_rig: build_chick_rig(),
             chicks: [
@@ -456,29 +459,60 @@ impl Animals3D {
         }
     }
 
+    /// Non-hostile animal reactions to splashes, gunfire, and explosions (Experimental Mode only).
+    pub fn alert_animals(&mut self, pos: Vec3, radius: f32, loudness: f32) {
+        let p2 = vec2(pos.x, pos.z);
+        if (self.dog.pos - p2).length() <= radius * 1.15 {
+            self.dog.alert_timer = self.dog.alert_timer.max(2.0 + 1.5 * loudness);
+        }
+        for d in &mut self.ducks {
+            let dp = vec2(POND_CENTER.0 + d.angle.cos() * d.radius_x, POND_CENTER.1 + d.angle.sin() * d.radius_z);
+            if (dp - p2).length() <= radius.max(10.0) {
+                d.spook_timer = d.spook_timer.max(2.4 + 1.6 * loudness);
+                // Steer smoothly away from the splash point!
+                let away = (dp - p2).normalize_or(Vec2::X);
+                let tang = vec2(-d.angle.sin(), d.angle.cos());
+                if away.dot(tang) * d.speed < 0.0 {
+                    d.speed = -d.speed;
+                }
+            }
+        }
+    }
+
     /// Updates dog following M, swimming ducks, hopping chicks & grazing meadow cattle.
     pub fn update(&mut self, dt: f32, t: f32, m_pos: Vec3) {
-        // 1. Pet dog loyally follows M at a friendly side offset.
-        let target = vec2(m_pos.x + 1.55, m_pos.z + 1.15);
+        // 1. Pet dog loyally follows M (and hurries closer when startled!).
+        self.dog.alert_timer = (self.dog.alert_timer - dt).max(0.0);
+        let offset = if self.dog.alert_timer > 0.0 {
+            vec2(0.95, 0.72)
+        } else {
+            vec2(1.55, 1.15)
+        };
+        let target = vec2(m_pos.x + offset.x, m_pos.z + offset.y);
         let delta = target - self.dog.pos;
         let dist = delta.length();
         let moving = if dist > 0.45 {
             let dir = delta / dist;
-            let spd = (dist * 1.35).clamp(1.2, 3.2);
+            let spd_mult = if self.dog.alert_timer > 0.0 { 1.65 } else { 1.0 };
+            let spd = (dist * 1.35 * spd_mult).clamp(1.2, 4.8);
             self.dog.pos += dir * (spd * dt).min(dist);
             let want_yaw = dir.x.atan2(dir.y);
             self.dog.yaw = wrap_angle(self.dog.yaw + wrap_angle(want_yaw - self.dog.yaw) * (1.0 - (-6.5 * dt).exp()));
-            self.dog.cycle += dt * 9.5;
+            self.dog.cycle += dt * 9.5 * spd_mult;
             1.0
         } else {
             0.0
         };
         self.dog.walk_blend += (moving - self.dog.walk_blend) * (1.0 - (-7.0 * dt).exp());
-        self.dog.wag_phase += dt * lerp(5.5, 11.5, self.dog.walk_blend);
+        self.dog.wag_phase += dt * lerp(5.5, 11.5, self.dog.walk_blend) * if self.dog.alert_timer > 0.0 { 1.45 } else { 1.0 };
 
-        // 2. Ducks gliding calmly around the pond.
+        // 2. Ducks gliding calmly around the pond (paddle swiftly away from splashes!).
         for d in &mut self.ducks {
-            d.angle += d.speed * dt;
+            if d.spook_timer > 0.0 {
+                d.spook_timer = (d.spook_timer - dt).max(0.0);
+            }
+            let mult = if d.spook_timer > 0.0 { 1.0 + (d.spook_timer / 3.0).min(1.0) * 2.4 } else { 1.0 };
+            d.angle += d.speed * mult * dt;
         }
 
         // 3. Chicks hopping & turning playfully near their shoreline anchors.

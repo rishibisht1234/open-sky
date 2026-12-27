@@ -2388,6 +2388,12 @@ impl Characters3D {
         }
     }
 
+    pub fn react_to_sound(&mut self, pos: Vec3, radius: f32, loudness: f32) {
+        for agent in &mut self.agents {
+            agent.react_to_sound(pos, radius, loudness);
+        }
+    }
+
     pub fn draw(&self, cam: &FirstPersonCamera, sun_dir: Vec3, pal: &Palette) {
         // 1. Soft alpha-blended grounded contact shadows beneath each character.
         if let Some(mat) = &self.shadow_mat {

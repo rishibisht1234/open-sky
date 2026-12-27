@@ -135,6 +135,7 @@ struct Bird3D {
     wing_phase: f32,
     glide_offset: f32,
     span: f32,
+    scatter_timer: f32,
 }
 
 fn push_cloud_puff(
@@ -437,6 +438,7 @@ impl Sky3D {
                     wing_phase: hash_u32(sd ^ 8) * std::f32::consts::TAU,
                     glide_offset: hash_u32(sd ^ 9) * std::f32::consts::TAU,
                     span: lerp(1.15, 1.90, hash_u32(sd ^ 10)),
+                    scatter_timer: 0.0,
                 }
             })
             .collect();
@@ -482,12 +484,35 @@ impl Sky3D {
             s.age < s.max_age
         });
 
-        // Soaring flock motion with natural flap/glide cadence.
+        // Soaring flock motion with natural flap/glide cadence + startled scatter recovery.
         for b in &mut self.birds {
-            b.orbit_angle += b.angular_speed * (0.72 + wind_strength * 0.28) * dt;
+            if b.scatter_timer > 0.0 {
+                b.scatter_timer = (b.scatter_timer - dt).max(0.0);
+            }
+            let burst = if b.scatter_timer > 0.0 { 1.0 + (b.scatter_timer / 4.0).min(1.0) * 1.65 } else { 1.0 };
+            b.orbit_angle += b.angular_speed * (0.72 + wind_strength * 0.28) * burst * dt;
             let glide = (t * 0.7 + b.glide_offset).sin();
-            let flap_rate = if glide > -0.15 { 6.6 } else { 2.2 };
+            let flap_rate = if b.scatter_timer > 0.0 {
+                12.5
+            } else if glide > -0.15 {
+                6.6
+            } else {
+                2.2
+            };
             b.wing_phase += dt * flap_rate;
+        }
+    }
+
+    /// Startles overhead birds near loud impacts so they flap briskly & scatter before calming down.
+    pub fn scatter_birds(&mut self, pos: Vec3, radius: f32, loudness: f32) {
+        let reach = (radius * 2.6).max(48.0);
+        for b in &mut self.birds {
+            let bx = b.orbit_center.x + b.orbit_angle.cos() * b.orbit_radius;
+            let bz = b.orbit_center.z + b.orbit_angle.sin() * b.orbit_radius;
+            let d = ((bx - pos.x).powi(2) + (bz - pos.z).powi(2)).sqrt();
+            if d <= reach {
+                b.scatter_timer = b.scatter_timer.max(2.2 + 2.0 * loudness.clamp(0.2, 1.0));
+            }
         }
     }
 

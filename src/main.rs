@@ -47,10 +47,18 @@ mod game_mode;
 mod magic;
 #[path = "experimental/magic_vfx.rs"]
 mod magic_vfx;
+#[path = "experimental/materials.rs"]
+mod materials;
+#[path = "experimental/interaction_mgr.rs"]
+mod interaction_mgr;
 #[path = "experimental/projectiles.rs"]
 mod projectiles;
+#[path = "experimental/props3d.rs"]
+mod props3d;
 #[path = "experimental/sound_fx.rs"]
 mod sound_fx;
+#[path = "experimental/surface_fx.rs"]
+mod surface_fx;
 #[path = "experimental/weapon_animation.rs"]
 mod weapon_animation;
 #[path = "experimental/weapon_view3d.rs"]
@@ -239,8 +247,11 @@ async fn main() {
                 scroll_weapon_dir,
                 world3d::terrain_height,
             );
-            for (bp, brad, bpow) in experimental.drain_world_blasts() {
-                world.trigger_blast_reaction(bp, brad, bpow);
+            for (bp, brad, bpow, is_magic) in experimental.drain_world_blasts() {
+                world.trigger_blast_reaction(bp, brad, bpow, is_magic);
+            }
+            for (ap, arad, aloud) in experimental.drain_creature_alerts() {
+                world.alert_creatures(ap, arad, aloud);
             }
         }
 

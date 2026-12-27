@@ -8,13 +8,17 @@ use macroquad::prelude::*;
 
 use crate::camera3d::FirstPersonCamera;
 use crate::combat::CombatState;
+use crate::interaction_mgr::InteractionManager;
 use crate::magic::AbilityManager;
+use crate::materials::EnvironmentalReaction;
 use crate::palette::{
     draw_capsule, draw_capsule_outline, draw_rounded_rect, draw_rounded_rect_outline, lerp,
     lerp_color, rgb, with_alpha, Palette,
 };
 use crate::projectiles::{ProjectileKind, ProjectileWorld};
+use crate::props3d::Props3D;
 use crate::sound_fx::SoundFx;
+use crate::surface_fx::SurfaceFx;
 use crate::weapon_animation::WeaponAnimState;
 use crate::weapon_view3d::WeaponView3D;
 use crate::weapons::{WeaponAction, WeaponCategory, WeaponInventory};
@@ -158,6 +162,9 @@ pub struct ExperimentalState {
     pub weapons: WeaponInventory,
     pub combat: CombatState,
     pub magic: AbilityManager,
+    pub interactions: InteractionManager,
+    pub surface_fx: SurfaceFx,
+    pub props: Props3D,
     pub projectiles: ProjectileWorld,
     anim: WeaponAnimState,
     view3d: WeaponView3D,
@@ -170,7 +177,8 @@ pub struct ExperimentalState {
     challenge_timer: f32,
     last_ability_tier: u8,
     popups: Vec<FloatingPopup>,
-    pending_world_blasts: Vec<(Vec3, f32, f32)>,
+    pending_world_blasts: Vec<(Vec3, f32, f32, bool)>,
+    pending_creature_alerts: Vec<(Vec3, f32, f32)>,
     pub status_note: &'static str,
     status_timer: f32,
 }
@@ -182,6 +190,9 @@ impl ExperimentalState {
             weapons: WeaponInventory::new_experimental_framework(),
             combat: CombatState::default(),
             magic: AbilityManager::default(),
+            interactions: InteractionManager::new(),
+            surface_fx: SurfaceFx::new(),
+            props: Props3D::new(),
             projectiles: ProjectileWorld::new(),
             anim: WeaponAnimState::new(),
             view3d: WeaponView3D::new(),
@@ -195,13 +206,18 @@ impl ExperimentalState {
             last_ability_tier: 0,
             popups: Vec::new(),
             pending_world_blasts: Vec::new(),
+            pending_creature_alerts: Vec::new(),
             status_note: "Experimental Mode ready",
             status_timer: 0.0,
         }
     }
 
-    pub fn drain_world_blasts(&mut self) -> Vec<(Vec3, f32, f32)> {
+    pub fn drain_world_blasts(&mut self) -> Vec<(Vec3, f32, f32, bool)> {
         std::mem::take(&mut self.pending_world_blasts)
+    }
+
+    pub fn drain_creature_alerts(&mut self) -> Vec<(Vec3, f32, f32)> {
+        std::mem::take(&mut self.pending_creature_alerts)
     }
 
     pub fn enter<F>(&mut self, terrain_height_at: F)
@@ -211,7 +227,10 @@ impl ExperimentalState {
         self.active = true;
         self.weapons.reset_transient();
         self.combat.reset_transient();
-        self.combat.spawn_range_targets(terrain_height_at);
+        self.combat.spawn_range_targets(&terrain_height_at);
+        self.interactions.register_world_geometry(&terrain_height_at);
+        self.surface_fx.clear();
+        self.props.spawn_sandbox_props(&terrain_height_at);
         self.magic.reset_transient();
         self.projectiles.clear();
         self.anim.reset(self.weapons.active().map(|s| s.category).unwrap_or(WeaponCategory::Gun));
@@ -224,6 +243,7 @@ impl ExperimentalState {
         self.last_ability_tier = 0;
         self.popups.clear();
         self.pending_world_blasts.clear();
+        self.pending_creature_alerts.clear();
         self.status_note = "Range ready  |  T Challenge  |  X Reset  |  Barrels explode!";
         self.status_timer = 5.0;
     }
@@ -232,6 +252,8 @@ impl ExperimentalState {
         self.active = false;
         self.weapons.reset_transient();
         self.combat.reset_transient();
+        self.interactions.clear();
+        self.surface_fx.clear();
         self.magic.reset_transient();
         self.projectiles.clear();
         self.anim.reset(self.weapons.active().map(|s| s.category).unwrap_or(WeaponCategory::Gun));
@@ -244,6 +266,7 @@ impl ExperimentalState {
         self.last_ability_tier = 0;
         self.popups.clear();
         self.pending_world_blasts.clear();
+        self.pending_creature_alerts.clear();
         cam.fovy_deg = 56.0;
         self.status_timer = 0.0;
     }
@@ -343,8 +366,10 @@ impl ExperimentalState {
         }
         if is_key_pressed(KeyCode::X) {
             self.combat.reset_all_targets();
+            self.surface_fx.clear();
+            self.props.reset_all();
             sfx.play_ui_switch();
-            self.status_note = "All range targets reset!";
+            self.status_note = "Sandbox targets, props, marks & arrows reset!";
             self.status_timer = 1.6;
         }
 
@@ -561,7 +586,7 @@ impl ExperimentalState {
                     (12.0 + cast.charge_ratio * 20.0) as usize,
                     0.82,
                 );
-                self.pending_world_blasts.push((burst_pos, max_r * 0.75, 0.55 + 0.45 * cast.charge_ratio));
+                self.pending_world_blasts.push((burst_pos, max_r * 0.75, 0.55 + 0.45 * cast.charge_ratio, true));
                 let mut gust_hits = Vec::new();
                 for (ti, target) in self.combat.targets.iter().enumerate() {
                     if !target.active() {
@@ -612,11 +637,117 @@ impl ExperimentalState {
         }
 
         // Advance projectiles, check swept hits, trigger fireball & chain-reaction barrel explosions!
-        let (hits, explosions, casing_bounced) = self
+        let (hits, explosions, world_events, arrow_embeds, prop_hits, casing_bounced) = self
             .projectiles
-            .update(dt, &self.combat.targets, terrain_height_at);
+            .update(dt, &self.combat.targets, &self.props, &self.interactions, &terrain_height_at);
         if casing_bounced {
             sfx.play_casing_clink();
+        }
+        for ph in prop_hits {
+            if let Some(prop) = self.props.items.get_mut(ph.prop_idx) {
+                let broke = prop.apply_impulse(ph.dir, ph.force, ph.damage);
+                let label = prop.kind.label();
+                if broke {
+                    self.score_points = self.score_points.saturating_add(75);
+                    self.spawn_popup(ph.hit_pos + vec3(0.0, 0.4, 0.0), format!("{} Shattered!", label), rgb(255, 224, 152), 1.0);
+                    sfx.play_target_break();
+                } else if prop.kind == crate::props3d::PropKind::Bell {
+                    sfx.play_brass_bell(cam.position, ph.hit_pos);
+                    self.spawn_popup(ph.hit_pos + vec3(0.0, 0.45, 0.0), "Ding!".to_owned(), rgb(255, 240, 178), 0.75);
+                } else if prop.kind == crate::props3d::PropKind::WindChime {
+                    sfx.play_wind_chime(cam.position, ph.hit_pos);
+                    self.spawn_popup(ph.hit_pos + vec3(0.0, 0.45, 0.0), "Chime~".to_owned(), rgb(216, 244, 255), 0.80);
+                }
+            }
+        }
+        for pre in self.props.update(dt, get_time() as f32, &terrain_height_at, crate::world3d::terrain_normal) {
+            self.interactions.enqueue(pre.event);
+            if pre.broke {
+                self.surface_fx.spawn_material_fx(
+                    pre.event.pos,
+                    Vec3::Y,
+                    pre.event.material.props().visual,
+                    1.2,
+                    pre.event.impact_type,
+                );
+            } else if pre.kind == crate::props3d::PropKind::Bell {
+                sfx.play_brass_bell(cam.position, pre.event.pos);
+            } else if pre.kind == crate::props3d::PropKind::WindChime {
+                sfx.play_wind_chime(cam.position, pre.event.pos);
+            }
+        }
+        for emb in arrow_embeds {
+            self.surface_fx.embed_arrow(emb.pos, emb.dir, emb.attach, emb.flaming);
+        }
+        for ev in world_events {
+            self.interactions.enqueue(ev);
+        }
+        for reaction in self.interactions.drain_reactions(dt) {
+            match reaction {
+                EnvironmentalReaction::SpawnMark { pos, normal, kind, radius } => {
+                    self.surface_fx.spawn_mark(pos, normal, kind, radius);
+                }
+                EnvironmentalReaction::SpawnMaterialFx { pos, normal, visual, intensity, impact_type } => {
+                    self.surface_fx.spawn_material_fx(pos, normal, visual, intensity, impact_type);
+                }
+                EnvironmentalReaction::WaterSplash { pos, intensity, magic_glow, steam } => {
+                    if steam {
+                        self.projectiles.spawn_water_steam(pos, intensity);
+                        sfx.play_steam_hiss(cam.position, pos);
+                    } else {
+                        self.projectiles.spawn_water_splash(pos, intensity, magic_glow);
+                        sfx.play_water_splash(cam.position, pos, intensity);
+                    }
+                    self.pending_world_blasts.push((pos, 2.8, intensity.clamp(0.32, 1.2), magic_glow));
+                }
+                EnvironmentalReaction::FoliageDisturb { pos, radius, intensity, scorch } => {
+                    self.pending_world_blasts.push((pos, radius, (intensity * 0.65).clamp(0.18, 0.9), false));
+                    if scorch && crate::world3d::pond_signed_dist(pos.x, pos.z) > 0.35 {
+                        self.surface_fx.spawn_burn_patch(pos, radius * 0.45);
+                    }
+                }
+                EnvironmentalReaction::TreeShake { pos, intensity, burn, .. } => {
+                    self.pending_world_blasts.push((pos, 4.2, (intensity * 0.85).clamp(0.28, 1.15), false));
+                    self.surface_fx.spawn_material_fx(
+                        pos + vec3(0.0, 0.6, 0.0),
+                        Vec3::Y,
+                        crate::materials::VisualResponse::LeafBurst,
+                        (intensity * 1.15).clamp(0.6, 1.5),
+                        crate::materials::ImpactType::Gust,
+                    );
+                    if burn {
+                        self.surface_fx.spawn_burn_patch(pos, 1.1);
+                    }
+                }
+                EnvironmentalReaction::PlayMaterialSound { pos, sound, intensity, .. } => {
+                    use crate::materials::SoundResponse;
+                    match sound {
+                        SoundResponse::MetalRicochet => sfx.play_metal_ricochet(cam.position, pos, intensity),
+                        SoundResponse::CrystalChime => sfx.play_wind_chime(cam.position, pos),
+                        SoundResponse::GlassShatter | SoundResponse::CeramicCrack => sfx.play_glass_shatter(cam.position, pos),
+                        SoundResponse::WoodThud => sfx.play_wood_thud(cam.position, pos, intensity),
+                        SoundResponse::StoneClink => sfx.play_stone_clink(cam.position, pos, intensity),
+                        SoundResponse::WaterSplash => {} // Played with steam vs splash context above
+                        _ => {}
+                    }
+                }
+                EnvironmentalReaction::AlertCreatures { pos, radius, loudness } => {
+                    self.pending_creature_alerts.push((pos, radius, loudness));
+                }
+                EnvironmentalReaction::CrystalResonate { .. } => {}
+            }
+        }
+        self.surface_fx.update(dt, &self.combat.targets, &terrain_height_at);
+        for (bp, br) in self.surface_fx.tick_burns(dt) {
+            self.projectiles.spawn_burn_wisp(bp, br);
+        }
+        let recovered = self.surface_fx.try_recover_near(cam.position);
+        if recovered > 0 {
+            self.score_points = self.score_points.saturating_add(25 * recovered);
+            sfx.play_ui_switch();
+            self.spawn_popup(cam.position + cam.forward() * 2.2, format!("+{} Arrow", recovered), rgb(228, 242, 186), 0.9);
+            self.status_note = "Arrow recovered!";
+            self.status_timer = 1.1;
         }
         let mut pending_chain: Vec<(Vec3, f32, f32, crate::projectiles::ExplosionKind)> = explosions
             .into_iter()
@@ -691,7 +822,19 @@ impl ExperimentalState {
                 ExplosionKind::Magic => sfx.play_magic_explosion(exp_power),
                 _ => sfx.play_explosion(exp_power),
             }
-            self.pending_world_blasts.push((exp_pos, exp_radius, exp_power));
+            self.pending_world_blasts.push((exp_pos, exp_radius, exp_power, kind == ExplosionKind::Magic));
+            for pre in self.props.apply_blast(exp_pos, exp_radius, exp_power) {
+                self.interactions.enqueue(pre.event);
+                if pre.broke {
+                    self.surface_fx.spawn_material_fx(
+                        pre.event.pos,
+                        Vec3::Y,
+                        pre.event.material.props().visual,
+                        1.25,
+                        crate::materials::ImpactType::Explosion,
+                    );
+                }
+            }
             let dist = (cam.position - exp_pos).length();
             let shake_mult = match kind {
                 ExplosionKind::Fire => 1.0,
@@ -806,6 +949,9 @@ impl ExperimentalState {
             t,
             pal,
         );
+        self.view3d.draw_props(&self.props, cam, sun_dir, pal);
+        self.projectiles.draw_surface_marks(&self.surface_fx.marks, t);
+        self.surface_fx.draw_3d(t);
         self.projectiles.draw_3d(cam, t);
     }
 
@@ -959,6 +1105,11 @@ impl ExperimentalState {
 
         let hits_txt = if self.combo_streak >= 2 {
             format!("Score {}  |  {}x  |  Best {}", self.score_points, self.combo_streak, self.best_score)
+        } else if self.surface_fx.recovered_total > 0 {
+            format!(
+                "Score {}  |  Hits {}  |  Arrows {}",
+                self.score_points, self.combat.score_hits, self.surface_fx.recovered_total
+            )
         } else {
             format!("Score {}  |  Hits {}  |  Best {}", self.score_points, self.combat.score_hits, self.best_score)
         };

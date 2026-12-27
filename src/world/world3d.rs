@@ -514,7 +514,7 @@ impl World3D {
     }
 
     /// Triggers subtle distance-scaled environmental reactions across grass, particles & pond.
-    pub fn trigger_blast_reaction(&mut self, pos: Vec3, radius: f32, power: f32) {
+    pub fn trigger_blast_reaction(&mut self, pos: Vec3, radius: f32, power: f32, is_magic: bool) {
         let strength = (power.clamp(0.15, 1.0) * 1.1).clamp(0.15, 1.35);
         self.particles.apply_blast_impulse(pos, radius, strength);
         self.foliage.trigger_blast_wave(pos, strength);
@@ -522,9 +522,17 @@ impl World3D {
         let pdz = pos.z - POND_CENTER.1;
         let pond_dist = (pdx * pdx + pdz * pdz).sqrt();
         if pond_dist < 24.0 {
-            let ripple_k = (1.0 - pond_dist / 24.0).clamp(0.2, 1.0) * strength;
-            self.village.trigger_pond_ripple(pos, ripple_k);
+            let ripple_k = (1.0 - pond_dist / 24.0).clamp(0.25, 1.0) * strength;
+            self.village.trigger_pond_ripple(pos, ripple_k, is_magic);
         }
+    }
+
+    /// Non-hostile reactions for birds, butterflies, ducks, dog, and villagers (`Experimental` only).
+    pub fn alert_creatures(&mut self, pos: Vec3, radius: f32, loudness: f32) {
+        self.sky3d.scatter_birds(pos, radius, loudness);
+        self.animals.alert_animals(pos, radius, loudness);
+        self.characters.react_to_sound(pos, radius, loudness);
+        self.particles.apply_blast_impulse(pos, radius * 0.45, loudness * 0.42);
     }
 
     /// Computes a graceful 3D sun/moon direction arc sweeping across the north horizon.

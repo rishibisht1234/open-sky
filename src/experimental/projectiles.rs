@@ -6,7 +6,11 @@ use macroquad::prelude::*;
 
 use crate::camera3d::FirstPersonCamera;
 use crate::combat::{segment_sphere_hit, DamageKind, PracticeTarget};
+use crate::interaction_mgr::InteractionManager;
+use crate::materials::{ImpactType, InteractionEvent, MaterialType, SurfaceMarkKind};
 use crate::palette::{lerp, rgb};
+use crate::props3d::Props3D;
+use crate::surface_fx::SurfaceMark;
 
 // Unified GLSL ES 1.00 fire / flame-ribbon / volumetric-smoke FX shader (uses only 1 Macroquad
 // pipeline slot so the app stays safely below quad_gl's 32-pipeline cap!).
@@ -99,6 +103,15 @@ pub enum ProjectileKind {
 }
 
 impl ProjectileKind {
+    pub fn impact_type(self) -> ImpactType {
+        match self {
+            ProjectileKind::Bullet => ImpactType::Bullet,
+            ProjectileKind::Arrow => ImpactType::Arrow,
+            ProjectileKind::ArcaneOrb => ImpactType::Arcane,
+            ProjectileKind::SpellOrb | ProjectileKind::SunBolt => ImpactType::Fire,
+        }
+    }
+
     pub fn damage_kind(self) -> DamageKind {
         match self {
             ProjectileKind::Bullet => DamageKind::Ballistic,
@@ -150,6 +163,23 @@ pub struct ExplosionEvent {
     pub radius: f32,
     pub power: f32,
     pub kind: ExplosionKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ArrowEmbedEvent {
+    pub pos: Vec3,
+    pub dir: Vec3,
+    pub attach: Option<(u32, Vec3)>,
+    pub flaming: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PropHitEvent {
+    pub prop_idx: usize,
+    pub hit_pos: Vec3,
+    pub dir: Vec3,
+    pub force: f32,
+    pub damage: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -445,6 +475,95 @@ impl ProjectileWorld {
     /// Spawns soft rising warm smoke wisps off the muzzle after firing.
     pub fn spawn_muzzle_smoke(&mut self, origin: Vec3, fwd: Vec3, count: usize) {
         self.spawn_tinted_smoke(origin, fwd, count, Color::new(0.90, 0.90, 0.88, 0.42), 0.14, 0.24);
+    }
+
+    /// Billowing white-cream steam burst when a Fireball or blast hits pond water!
+    pub fn spawn_water_steam(&mut self, pos: Vec3, intensity: f32) {
+        let k = intensity.clamp(0.3, 1.4);
+        self.rings.push(ImpactRing {
+            pos: pos + vec3(0.0, 0.06, 0.0),
+            age: 0.0,
+            max_age: 0.72,
+            max_radius: 2.2 + k * 1.9,
+            color: rgb(232, 246, 255),
+            tilted: false,
+            hex: false,
+            spin: 0.0,
+        });
+        self.spawn_tinted_smoke(
+            pos + vec3(0.0, 0.28, 0.0),
+            Vec3::Y * 2.2,
+            (10.0 + k * 8.0) as usize,
+            Color::new(0.95, 0.98, 1.0, 0.72),
+            0.58 + k * 0.28,
+            1.08 + k * 0.52,
+        );
+    }
+
+    /// Luminous water splash ring & cyan-white droplet burst for bullets, arrows & arcane orbs.
+    pub fn spawn_water_splash(&mut self, pos: Vec3, intensity: f32, magic_glow: bool) {
+        let k = intensity.clamp(0.25, 1.35);
+        let ring_col = if magic_glow {
+            rgb(88, 226, 255)
+        } else {
+            rgb(218, 244, 255)
+        };
+        self.rings.push(ImpactRing {
+            pos: pos + vec3(0.0, 0.05, 0.0),
+            age: 0.0,
+            max_age: if magic_glow { 0.82 } else { 0.52 },
+            max_radius: if magic_glow { 2.8 + k * 2.2 } else { 1.4 + k * 1.1 },
+            color: ring_col,
+            tilted: false,
+            hex: magic_glow,
+            spin: if magic_glow { 1.6 } else { 0.0 },
+        });
+        let drops = (10.0 + k * 10.0) as usize;
+        for _ in 0..drops {
+            let a = self.next_rand() * std::f32::consts::TAU;
+            let spd = lerp(1.4, 3.8 + k * 2.6, self.next_rand());
+            let elev = lerp(0.85, 1.55, self.next_rand());
+            let sz = lerp(0.09, 0.17, self.next_rand());
+            let ma = lerp(0.32, 0.62, self.next_rand());
+            let col = if magic_glow && self.next_rand() > 0.45 {
+                rgb(122, 232, 255)
+            } else {
+                rgb(232, 248, 255)
+            };
+            self.sparks.push(Spark {
+                pos: pos + vec3(0.0, 0.10, 0.0),
+                vel: vec3(a.cos() * spd * 0.55, elev * spd, a.sin() * spd * 0.55),
+                age: 0.0,
+                max_age: ma,
+                size: sz,
+                color: col,
+            });
+        }
+    }
+
+    /// Tiny rising flame wisp + warm ember puff emitted by bounded burning grass patches.
+    pub fn spawn_burn_wisp(&mut self, pos: Vec3, radius: f32) {
+        let a = self.next_rand() * std::f32::consts::TAU;
+        let d = self.next_rand() * radius * 0.72;
+        let p = pos + vec3(a.cos() * d, 0.12, a.sin() * d);
+        let sz = lerp(0.14, 0.26, self.next_rand());
+        let col = if self.next_rand() > 0.4 {
+            rgb(255, 152, 42)
+        } else {
+            rgb(255, 224, 96)
+        };
+        let vx = (self.next_rand() - 0.5) * 0.4;
+        let vy = lerp(1.1, 2.2, self.next_rand());
+        let vz = (self.next_rand() - 0.5) * 0.4;
+        let ma = lerp(0.35, 0.68, self.next_rand());
+        self.sparks.push(Spark {
+            pos: p,
+            vel: vec3(vx, vy, vz),
+            age: 0.0,
+            max_age: ma,
+            size: sz,
+            color: col,
+        });
     }
 
     fn spawn_tinted_smoke(
@@ -888,14 +1007,19 @@ impl ProjectileWorld {
         &mut self,
         dt: f32,
         targets: &[PracticeTarget],
+        props: &Props3D,
+        interactions: &InteractionManager,
         terrain_height_at: F,
-    ) -> (Vec<ImpactHit>, Vec<ExplosionEvent>, bool)
+    ) -> (Vec<ImpactHit>, Vec<ExplosionEvent>, Vec<InteractionEvent>, Vec<ArrowEmbedEvent>, Vec<PropHitEvent>, bool)
     where
         F: Fn(f32, f32) -> f32,
     {
         const GRAVITY: f32 = 9.81;
         let mut hits = Vec::new();
         let mut explosions = Vec::new();
+        let mut events = Vec::new();
+        let mut embeds = Vec::new();
+        let mut prop_hits = Vec::new();
         let mut casing_bounced = false;
         let mut pending_bursts: Vec<(Vec3, Color, f32, usize, f32)> = Vec::new();
         let mut pending_explosions: Vec<(Vec3, f32, f32, ExplosionKind)> = Vec::new();
@@ -1005,6 +1129,26 @@ impl ProjectileWorld {
                 }
             }
             if let Some((ti, _, hit_pos)) = best_hit {
+                let target_mat = match targets[ti].kind {
+                    crate::combat::TargetKind::FloatingLantern => MaterialType::Fabric,
+                    _ => MaterialType::Wood,
+                };
+                let dir = p.velocity.normalize_or(Vec3::Z);
+                let energy = p.damage * (0.75 + p.power * 0.85);
+                let hit_n = (hit_pos - targets[ti].center()).normalize_or(Vec3::Y);
+                events.push(InteractionEvent {
+                    pos: hit_pos,
+                    dir,
+                    normal: hit_n,
+                    energy,
+                    impact_type: p.kind.impact_type(),
+                    damage: p.damage,
+                    force: energy * 0.35,
+                    material: target_mat,
+                    radius: lerp(0.5, 4.4, p.power),
+                    surface_id: Some(targets[ti].id),
+                    chain_depth: 0,
+                });
                 hits.push(ImpactHit {
                     target_idx: ti,
                     damage: p.damage,
@@ -1017,8 +1161,13 @@ impl ProjectileWorld {
                         pending_physical.push((hit_pos, 1.25, 0.42));
                     }
                     ProjectileKind::Arrow => {
-                        pending_bursts.push((hit_pos, rgb(255, 168, 56), 1.85, 16, 0.54));
-                        pending_physical.push((hit_pos, 1.65, 0.65));
+                        embeds.push(ArrowEmbedEvent {
+                            pos: hit_pos,
+                            dir,
+                            attach: Some((targets[ti].id, hit_pos - targets[ti].center())),
+                            flaming: true,
+                        });
+                        pending_bursts.push((hit_pos, rgb(255, 168, 56), 1.65, 12, 0.48));
                     }
                     ProjectileKind::ArcaneOrb => {
                         let rad = lerp(2.2, 4.4, p.power);
@@ -1040,14 +1189,186 @@ impl ProjectileWorld {
                 continue;
             }
 
+            // Swept collision against interactive physics playground props (barrels, crates, pots, bell, lantern, signpost, chimes!).
+            if let Some((pi, _, hit_pos, hit_n)) = props.sweep_hit(p.prev_pos, p.position, p.radius) {
+                let prop = &props.items[pi];
+                let dir = p.velocity.normalize_or(Vec3::Z);
+                let energy = p.damage * (0.75 + p.power * 0.85);
+                let force = match p.kind {
+                    ProjectileKind::Bullet => 4.2,
+                    ProjectileKind::Arrow => 5.5 + 4.5 * p.power,
+                    ProjectileKind::ArcaneOrb => 9.0 + 11.0 * p.power,
+                    ProjectileKind::SpellOrb => 8.0 + 10.0 * p.power,
+                    ProjectileKind::SunBolt => 12.0 + 10.0 * p.power,
+                };
+                let pmat = prop.kind.material();
+                events.push(InteractionEvent {
+                    pos: hit_pos,
+                    dir,
+                    normal: hit_n,
+                    energy,
+                    impact_type: p.kind.impact_type(),
+                    damage: p.damage,
+                    force,
+                    material: pmat,
+                    radius: lerp(0.5, 3.8, p.power),
+                    surface_id: Some(prop.id),
+                    chain_depth: 0,
+                });
+                prop_hits.push(PropHitEvent {
+                    prop_idx: pi,
+                    hit_pos,
+                    dir,
+                    force,
+                    damage: p.damage,
+                });
+                match p.kind {
+                    ProjectileKind::Arrow if pmat.embeds_arrows() => {
+                        embeds.push(ArrowEmbedEvent { pos: hit_pos, dir, attach: None, flaming: false });
+                        p.alive = false;
+                    }
+                    ProjectileKind::Arrow if pmat.deflects_arrows() => {
+                        p.position = hit_pos + hit_n * 0.08;
+                        let vn = p.velocity.dot(hit_n);
+                        p.velocity = (p.velocity - 1.55 * vn * hit_n) * 0.45;
+                        pending_bursts.push((hit_pos, rgb(255, 232, 164), 1.0, 7, 0.30));
+                    }
+                    ProjectileKind::Bullet => {
+                        p.alive = false;
+                        pending_physical.push((hit_pos, 1.15, 0.42));
+                    }
+                    ProjectileKind::ArcaneOrb => {
+                        let rad = lerp(2.4, 4.4, p.power);
+                        p.alive = false;
+                        pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Magic));
+                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power, kind: ExplosionKind::Magic });
+                    }
+                    _ => {
+                        let rad = lerp(2.8, 5.2, p.power);
+                        p.alive = false;
+                        pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Fire));
+                        explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power, kind: ExplosionKind::Fire });
+                    }
+                }
+                continue;
+            }
+
+            // Swept collision against universal registered world surfaces (trees, pond, cottage, props!).
+            if let Some((si, _, hit_pos, hit_n)) =
+                interactions.sweep_segment(p.prev_pos, p.position, p.radius)
+            {
+                let surf = &interactions.surfaces[si];
+                let dir = p.velocity.normalize_or(Vec3::Z);
+                let energy = p.damage * (0.75 + p.power * 0.85);
+                let rad = match p.kind {
+                    ProjectileKind::Bullet => 0.45,
+                    ProjectileKind::Arrow => 0.75,
+                    ProjectileKind::ArcaneOrb => lerp(2.4, 4.6, p.power),
+                    ProjectileKind::SpellOrb => lerp(2.8, 5.4, p.power),
+                    ProjectileKind::SunBolt => lerp(3.8, 6.4, p.power),
+                };
+                events.push(InteractionEvent {
+                    pos: hit_pos,
+                    dir,
+                    normal: hit_n,
+                    energy,
+                    impact_type: p.kind.impact_type(),
+                    damage: p.damage,
+                    force: energy * 0.35,
+                    material: surf.material,
+                    radius: rad,
+                    surface_id: Some(surf.id),
+                    chain_depth: 0,
+                });
+
+                // Arrows stick into penetrable wood/fabric, deflect off stone/metal/crystal/ceramic,
+                // and pass into water with a splash; leaves let projectiles pass through with shake!
+                let is_leaves = surf.material == MaterialType::Leaves;
+                if is_leaves && matches!(p.kind, ProjectileKind::Bullet | ProjectileKind::Arrow) {
+                    // Bullet/arrow cuts cleanly through leafy canopy while shaking foliage!
+                } else {
+                    match p.kind {
+                        ProjectileKind::Arrow if surf.material.embeds_arrows() => {
+                            embeds.push(ArrowEmbedEvent {
+                                pos: hit_pos,
+                                dir,
+                                attach: None,
+                                flaming: true,
+                            });
+                            p.alive = false;
+                        }
+                        ProjectileKind::Arrow if surf.material.deflects_arrows() => {
+                            p.position = hit_pos + hit_n * 0.08;
+                            let vn = p.velocity.dot(hit_n);
+                            p.velocity = (p.velocity - 1.55 * vn * hit_n) * 0.45;
+                            pending_bursts.push((hit_pos, rgb(255, 232, 164), 1.0, 7, 0.32));
+                        }
+                        ProjectileKind::Bullet => {
+                            p.alive = false;
+                            let col = match surf.material {
+                                MaterialType::Metal => rgb(255, 224, 118),
+                                MaterialType::Water => rgb(186, 232, 255),
+                                MaterialType::Glass | MaterialType::Crystal => rgb(198, 240, 255),
+                                _ => rgb(228, 206, 174),
+                            };
+                            if surf.material == MaterialType::Metal || surf.material == MaterialType::Water {
+                                pending_bursts.push((hit_pos, col, 1.2, 10, 0.42));
+                            } else {
+                                pending_physical.push((hit_pos, 1.15, 0.42));
+                            }
+                        }
+                        ProjectileKind::ArcaneOrb => {
+                            p.alive = false;
+                            pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Magic));
+                            explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power, kind: ExplosionKind::Magic });
+                        }
+                        ProjectileKind::SpellOrb => {
+                            p.alive = false;
+                            pending_explosions.push((hit_pos, rad, p.power, ExplosionKind::Fire));
+                            explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power, kind: ExplosionKind::Fire });
+                        }
+                        ProjectileKind::SunBolt => {
+                            p.alive = false;
+                            pending_explosions.push((hit_pos, rad, p.power.max(0.75), ExplosionKind::Fire));
+                            explosions.push(ExplosionEvent { pos: hit_pos, radius: rad, power: p.power.max(0.75), kind: ExplosionKind::Fire });
+                        }
+                        _ => {
+                            p.alive = false;
+                            pending_bursts.push((hit_pos, rgb(186, 232, 255), 1.4, 10, 0.42));
+                        }
+                    }
+                    continue;
+                }
+            }
+
             let ground = terrain_height_at(p.position.x, p.position.z);
             if p.position.y <= ground + 0.04 {
                 p.position.y = ground + 0.04;
+                let dir = p.velocity.normalize_or(Vec3::NEG_Y);
+                let energy = p.damage * (0.75 + p.power * 0.85);
+                events.push(InteractionEvent {
+                    pos: p.position,
+                    dir,
+                    normal: Vec3::Y,
+                    energy,
+                    impact_type: p.kind.impact_type(),
+                    damage: p.damage,
+                    force: energy * 0.30,
+                    material: MaterialType::Soil,
+                    radius: lerp(0.5, 4.6, p.power),
+                    surface_id: None,
+                    chain_depth: 0,
+                });
                 match p.kind {
                     ProjectileKind::Arrow => {
-                        p.stuck = true;
-                        p.age = p.age.max(p.max_age - 4.0);
-                        pending_physical.push((p.position, 1.35, 0.55));
+                        embeds.push(ArrowEmbedEvent {
+                            pos: p.position,
+                            dir: p.velocity.normalize_or(Vec3::NEG_Y),
+                            attach: None,
+                            flaming: true,
+                        });
+                        p.alive = false;
+                        pending_physical.push((p.position, 1.25, 0.48));
                     }
                     ProjectileKind::Bullet => {
                         p.alive = false;
@@ -1164,7 +1485,84 @@ impl ProjectileWorld {
         }
         self.smoke.retain(|sm| sm.age < sm.max_age);
 
-        (hits, explosions, casing_bounced)
+        (hits, explosions, events, embeds, prop_hits, casing_bounced)
+    }
+
+    /// Renders persistent bullet holes, stone chips & scorch decals aligned to surface normals
+    /// by reusing `fx_mat` mode `2.0` (zero extra shader pipelines!).
+    pub fn draw_surface_marks(&mut self, marks: &[SurfaceMark], t: f32) {
+        if marks.is_empty() {
+            return;
+        }
+        let Some(mat) = &self.fx_mat else { return };
+        self.fx_verts.clear();
+        self.fx_inds.clear();
+        for m in marks {
+            let fade = ((m.max_age - m.age) / 4.0).clamp(0.0, 1.0);
+            let n = m.normal.normalize_or(Vec3::Y);
+            let ref_up = if n.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+            let r = n.cross(ref_up).normalize_or(Vec3::X);
+            let u = n.cross(r).normalize_or(Vec3::Z);
+            match m.kind {
+                SurfaceMarkKind::BulletHole => {
+                    // Pale wood/plaster splinter rim so bullet holes read on BOTH dark bark & bright walls!
+                    push_billboard(
+                        &mut self.fx_verts,
+                        &mut self.fx_inds,
+                        m.pos + n * 0.024,
+                        r,
+                        u,
+                        m.radius * 1.48,
+                        Color::new(0.76, 0.60, 0.44, 0.72 * fade),
+                        2.0,
+                    );
+                    push_billboard(
+                        &mut self.fx_verts,
+                        &mut self.fx_inds,
+                        m.pos + n * 0.032,
+                        r,
+                        u,
+                        m.radius * 0.92,
+                        Color::new(0.08, 0.06, 0.05, 0.92 * fade),
+                        2.0,
+                    );
+                }
+                SurfaceMarkKind::StoneChip => {
+                    push_billboard(
+                        &mut self.fx_verts,
+                        &mut self.fx_inds,
+                        m.pos + n * 0.028,
+                        r,
+                        u,
+                        m.radius,
+                        Color::new(0.76, 0.74, 0.70, 0.82 * fade),
+                        2.0,
+                    );
+                }
+                SurfaceMarkKind::ScorchMark => {
+                    push_billboard(
+                        &mut self.fx_verts,
+                        &mut self.fx_inds,
+                        m.pos + n * 0.028,
+                        r,
+                        u,
+                        m.radius,
+                        Color::new(0.12, 0.09, 0.08, 0.74 * fade),
+                        2.0,
+                    );
+                }
+            }
+        }
+        if !self.fx_inds.is_empty() {
+            mat.set_uniform("u_time", t);
+            gl_use_material(mat);
+            draw_mesh(&Mesh {
+                vertices: std::mem::take(&mut self.fx_verts),
+                indices: std::mem::take(&mut self.fx_inds),
+                texture: None,
+            });
+            gl_use_default_material();
+        }
     }
 
     pub fn draw_3d(&mut self, cam: &FirstPersonCamera, t: f32) {

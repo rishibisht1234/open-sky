@@ -406,6 +406,134 @@ fn synth_explosion() -> Vec<u8> {
     encode_wav_mono(&out)
 }
 
+fn synth_wood_thud() -> Vec<u8> {
+    let n = (0.16_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x1122_3344);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let body = (t * 175.0 * std::f32::consts::TAU).sin() * (-t * 34.0).exp() * 0.65
+            + (t * 310.0 * std::f32::consts::TAU).sin() * (-t * 52.0).exp() * 0.30;
+        let crack = rng.next_signed() * (-t * 110.0).exp() * 0.28;
+        *sample = (body + crack) * 0.60;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_stone_clink() -> Vec<u8> {
+    let n = (0.18_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x4433_2211);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let ping = (t * 1480.0 * std::f32::consts::TAU).sin() * (-t * 48.0).exp() * 0.42
+            + (t * 2340.0 * std::f32::consts::TAU).sin() * (-t * 64.0).exp() * 0.28;
+        let grit = rng.next_signed() * (-t * 85.0).exp() * 0.36;
+        *sample = (ping + grit) * 0.52;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_metal_ricochet() -> Vec<u8> {
+    let n = (0.32_f32 * SAMPLE_RATE as f32) as usize;
+    let mut out = vec![0.0_f32; n];
+    let mut phase = 0.0_f32;
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let freq = 1350.0 + 1950.0 * (-t * 14.0).exp();
+        phase += freq * std::f32::consts::TAU / SAMPLE_RATE as f32;
+        let zip = phase.sin() * (-t * 12.0).exp() * 0.42
+            + (t * 4120.0 * std::f32::consts::TAU).sin() * (-t * 38.0).exp() * 0.24;
+        *sample = zip * 0.52;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_glass_shatter() -> Vec<u8> {
+    let n = (0.42_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x789A_BCDE);
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let crack = rng.next_signed() * (-t * 42.0).exp() * 0.42;
+        let t1 = (t - 0.02).max(0.0);
+        let t2 = (t - 0.08).max(0.0);
+        let tinkle = (t1 * 3820.0 * std::f32::consts::TAU).sin() * (-t1 * 18.0).exp() * 0.26
+            + (t2 * 5180.0 * std::f32::consts::TAU).sin() * (-t2 * 22.0).exp() * 0.22
+            + (t * 6240.0 * std::f32::consts::TAU).sin() * (-t * 30.0).exp() * 0.16;
+        *sample = (crack + tinkle) * 0.56;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_water_splash() -> Vec<u8> {
+    let n = (0.42_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x55AA_1234);
+    let mut out = vec![0.0_f32; n];
+    let mut lp = 0.0_f32;
+    let mut phase = 0.0_f32;
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let f = 220.0 + 360.0 * (1.0 - (-t * 18.0).exp());
+        phase += f * std::f32::consts::TAU / SAMPLE_RATE as f32;
+        let plop = phase.sin() * (-t * 28.0).exp() * 0.40;
+        let cut = 0.06 + 0.28 * (-t * 7.5).exp();
+        lp += (rng.next_signed() - lp) * cut;
+        let spray = lp * (-t * 5.8).exp() * 0.95;
+        *sample = (plop + spray) * 0.58;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_steam_hiss() -> Vec<u8> {
+    let n = (0.72_f32 * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng(0x9876_5432);
+    let mut out = vec![0.0_f32; n];
+    let mut hp = 0.0_f32;
+    let mut prev = 0.0_f32;
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let n_val = rng.next_signed();
+        hp = 0.86 * (hp + n_val - prev);
+        prev = n_val;
+        let env = (t / 0.05).min(1.0) * (-t * 3.4).exp();
+        *sample = hp * env * 0.48;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_brass_bell() -> Vec<u8> {
+    let n = (1.15_f32 * SAMPLE_RATE as f32) as usize;
+    let mut out = vec![0.0_f32; n];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let env = (t / 0.004).min(1.0);
+        let b1 = (t * 523.25 * std::f32::consts::TAU).sin() * (-t * 2.8).exp() * 0.42;
+        let b2 = (t * 1046.50 * std::f32::consts::TAU).sin() * (-t * 3.8).exp() * 0.24;
+        let b3 = (t * 1567.98 * std::f32::consts::TAU).sin() * (-t * 5.2).exp() * 0.16;
+        *sample = (b1 + b2 + b3) * env * 0.56;
+    }
+    encode_wav_mono(&out)
+}
+
+fn synth_wind_chime() -> Vec<u8> {
+    let n = (0.95_f32 * SAMPLE_RATE as f32) as usize;
+    let mut out = vec![0.0_f32; n];
+    let notes = [(0.00_f32, 1046.50_f32), (0.09, 1318.51), (0.18, 1567.98)];
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let mut s = 0.0_f32;
+        for &(start, freq) in &notes {
+            if t >= start {
+                let dt = t - start;
+                s += (dt * freq * std::f32::consts::TAU).sin() * (-dt * 4.2).exp() * 0.24;
+            }
+        }
+        *sample = s * 0.62;
+    }
+    encode_wav_mono(&out)
+}
+
 pub struct SoundFx {
     pub muted: bool,
     gun_fire: Option<Sound>,
@@ -429,6 +557,14 @@ pub struct SoundFx {
     target_break: Option<Sound>,
     explosion: Option<Sound>,
     ui_switch: Option<Sound>,
+    wood_thud: Option<Sound>,
+    stone_clink: Option<Sound>,
+    metal_ricochet: Option<Sound>,
+    glass_shatter: Option<Sound>,
+    water_splash: Option<Sound>,
+    steam_hiss: Option<Sound>,
+    brass_bell: Option<Sound>,
+    wind_chime: Option<Sound>,
 }
 
 impl SoundFx {
@@ -455,6 +591,14 @@ impl SoundFx {
         let target_break = load_sound_from_bytes(&synth_target_break()).await.ok();
         let explosion = load_sound_from_bytes(&synth_explosion()).await.ok();
         let ui_switch = load_sound_from_bytes(&synth_ui_switch()).await.ok();
+        let wood_thud = load_sound_from_bytes(&synth_wood_thud()).await.ok();
+        let stone_clink = load_sound_from_bytes(&synth_stone_clink()).await.ok();
+        let metal_ricochet = load_sound_from_bytes(&synth_metal_ricochet()).await.ok();
+        let glass_shatter = load_sound_from_bytes(&synth_glass_shatter()).await.ok();
+        let water_splash = load_sound_from_bytes(&synth_water_splash()).await.ok();
+        let steam_hiss = load_sound_from_bytes(&synth_steam_hiss()).await.ok();
+        let brass_bell = load_sound_from_bytes(&synth_brass_bell()).await.ok();
+        let wind_chime = load_sound_from_bytes(&synth_wind_chime()).await.ok();
 
         Self {
             muted: false,
@@ -479,6 +623,14 @@ impl SoundFx {
             target_break,
             explosion,
             ui_switch,
+            wood_thud,
+            stone_clink,
+            metal_ricochet,
+            glass_shatter,
+            water_splash,
+            steam_hiss,
+            brass_bell,
+            wind_chime,
         }
     }
 
@@ -586,5 +738,43 @@ impl SoundFx {
 
     pub fn play_ui_switch(&self) {
         self.play(self.ui_switch.as_ref(), 0.32);
+    }
+
+    fn spatial_vol(listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3, base: f32) -> f32 {
+        let d = (listener - pos).length();
+        let atten = 1.0 / (1.0 + d * 0.045);
+        (base * atten).clamp(0.06, base)
+    }
+
+    pub fn play_wood_thud(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3, power: f32) {
+        self.play(self.wood_thud.as_ref(), Self::spatial_vol(listener, pos, 0.36 + 0.24 * power.clamp(0.0, 1.0)));
+    }
+
+    pub fn play_stone_clink(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3, power: f32) {
+        self.play(self.stone_clink.as_ref(), Self::spatial_vol(listener, pos, 0.32 + 0.22 * power.clamp(0.0, 1.0)));
+    }
+
+    pub fn play_metal_ricochet(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3, power: f32) {
+        self.play(self.metal_ricochet.as_ref(), Self::spatial_vol(listener, pos, 0.34 + 0.24 * power.clamp(0.0, 1.0)));
+    }
+
+    pub fn play_glass_shatter(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3) {
+        self.play(self.glass_shatter.as_ref(), Self::spatial_vol(listener, pos, 0.56));
+    }
+
+    pub fn play_water_splash(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3, power: f32) {
+        self.play(self.water_splash.as_ref(), Self::spatial_vol(listener, pos, 0.38 + 0.26 * power.clamp(0.0, 1.0)));
+    }
+
+    pub fn play_steam_hiss(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3) {
+        self.play(self.steam_hiss.as_ref(), Self::spatial_vol(listener, pos, 0.44));
+    }
+
+    pub fn play_brass_bell(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3) {
+        self.play(self.brass_bell.as_ref(), Self::spatial_vol(listener, pos, 0.54));
+    }
+
+    pub fn play_wind_chime(&self, listener: macroquad::prelude::Vec3, pos: macroquad::prelude::Vec3) {
+        self.play(self.wind_chime.as_ref(), Self::spatial_vol(listener, pos, 0.48));
     }
 }

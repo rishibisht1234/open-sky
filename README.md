@@ -43,7 +43,7 @@ A clean, soft, Ghibli-inspired **explorable 3D alpine countryside** built with *
 | **`Tab`** | Toggle **Arcane Orb ↔ Fireball** (on Magic), or **Gust Pulse ↔ Sun Bolt** (on Gun/Bow) |
 | **`F`** *(hold & release)* | Charge and cast the active ability |
 | **`T`** | Start / cancel the **45s Timed Range Challenge** (tracks Score, Streak & Best) |
-| **`X`** | Reset all targets, barrels, sky lanterns & supply crates immediately |
+| **`X`** | Full sandbox reset (targets, barrels, crates, pots, marks, burns & arrows) |
 | **`Shift` + Scroll wheel** | Scrub time of day while keeping weapon wheel cycling |
 
 ### 2D Fallback Mode *(press `V`)*
@@ -94,14 +94,18 @@ src/
 
   experimental/
     game_mode.rs          # Independent ExperienceMode (Zen/Experimental), Challenge (T), HUD & popups
+    materials.rs          # 11-material property catalog, capability flags, events & reactions
+    interaction_mgr.rs    # Spatial collider registry (trees, pond, cottage, props) & loop-guarded queue
+    surface_fx.rs         # Persistent bullet holes/scorch marks, shards, burns & recoverable arrows
+    props3d.rs            # Rolling barrels, crate stacks, pots, swinging bell/lantern, signpost, chimes
     weapons.rs            # Gun, Bow & Magic definitions, reload stages, 6-state casting & spell kinds
     weapon_animation.rs   # First-person dual-arm/hand procedural animation & reload/draw/cast poses
     weapon_view3d.rs      # Articulated sleeves/hands, sidearm, flexing recurve bow & 6 target types
     combat.rs             # Bullseyes, Sliders, Lanterns, Barrels, Crates, Dummies & hit detection
     magic.rs              # Chargeable ability tiers (Gust Pulse / Sun Bolt) & energy regen
     magic_vfx.rs          # Rotating geometric/runic 3D casting circles & dual-hand energy streams
-    projectiles.rs        # GLSL ES 1.00 fire/arcane/physical layered blasts, ribbons, debris & ground glow
-    sound_fx.rs           # Procedural pure-Rust WAV SFX (gun stages, bow creak/nock, arcane/fire casts)
+    projectiles.rs        # GLSL ES 1.00 fire/arcane/physical layered blasts, steam, splashes & decals
+    sound_fx.rs           # Spatial procedural WAV SFX (weapons, materials, bell, chimes, steam, splash)
 
   legacy2d/
     sky.rs                # Original 2D sky (fallback)
